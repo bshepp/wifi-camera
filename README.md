@@ -6,7 +6,9 @@ Experimental passive radar/imaging system using ambient 2.4 GHz WiFi signals.
 
 This project captures synchronized data from multiple SDRs and a webcam to experiment with passive WiFi radar and potentially WiFi-based imaging. The goal is to correlate ambient WiFi signals with visual reference data to explore what information can be extracted from RF reflections.
 
-## Hardware Configuration
+**December 2026:** the main line is being rebuilt as a WiFi CSI rig on ESP32-C5 boards, because the SDR rig described below could not show a person as built (the RTL-SDRs cannot tune 2.4 GHz, and the 915 MHz beacon arrives far too weak). The host software is in [`csi_rig/`](csi_rig/README.md) and the design is in [`docs/superpowers/specs/2026-12-19-csi-rig-design.md`](docs/superpowers/specs/2026-12-19-csi-rig-design.md). No board has been connected yet. The SDR rig stays as a 915 MHz side track.
+
+## Hardware Configuration (SDR rig)
 
 ```
     [RTL-SDR LEFT]     [HackRF+LogPeriodic]     [RTL-SDR RIGHT]

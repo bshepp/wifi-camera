@@ -6,7 +6,41 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 WiFi Camera is an experimental passive WiFi radar/imaging system that captures synchronized RF signals from multiple software-defined radios (SDRs) and correlates them with webcam video. The goal is to explore passive radar techniques using ambient 2.4 GHz WiFi signals.
 
-## Hardware Architecture
+## CSI Rig (main line since December 2026)
+
+The main line of this project is now a purpose-built WiFi CSI rig: three
+ESP32-C5 boards as a channel sounder (one sender, two receivers) with a
+Logitech C920 webcam for ground truth. Its host is the Windows machine
+`lion-o` (this checkout), not `panthro`. The SDR system described in the rest
+of this file is kept as a 915 MHz side track. Read these before working on the
+rig:
+
+- Design, approved 2026-12-19: `docs/superpowers/specs/2026-12-19-csi-rig-design.md`
+- Build plan for steps 0 and 1: `docs/superpowers/plans/2026-12-19-csi-rig-foundation.md`.
+  Its "Corrections after the step 0 review" section overrides the older task
+  text above it.
+- Host package and commands: `csi_rig/README.md`. `csi_rig/protocol.py` is the
+  source of truth for the wire format.
+- Log of the build run, with every ruling made (git-ignored, this machine
+  only): `.superpowers/sdd/2026-12-19-csi-rig-foundation/progress.md`
+
+**State:** step 0 (host software, tested against a simulated board) is done.
+Step 1 (Tasks 9–13: toolchain, genuineness check, firmware, link soak test)
+waits for the first ESP32-C5-DevKitC-1-N8R8. Nothing in `csi_rig` has run
+against real hardware yet. Tests: `python -m pytest tests -q`; tests that need
+a board are skipped unless `--csi-port` names one.
+
+**Rules for all rig work:**
+
+- Serial ports: open a port only if the owner names it or the board is
+  registered in `csi_rig/boards.json`. Never open or write to any other port;
+  other projects' boards share this machine.
+- Privacy: no real address of an unlisted device leaves a receiver, no payload
+  of a non-rig frame is stored, and camera frames stay on local disk under the
+  git-ignored `data/`.
+- The rig transmits. Never run it at the owner's workplace or at Noisebridge.
+
+## Hardware Architecture (SDR rig)
 
 The system uses 4 synchronized devices:
 - **2x RTL-SDR dongles** (surveillance channels): Left and right positions with omnidirectional antennas, 38cm baseline

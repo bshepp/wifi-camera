@@ -1,0 +1,87 @@
+# csi_rig
+
+Logs Wi-Fi channel measurements (CSI) from ESP32 boards over a serial port. Bytes from the board
+go to disk exactly as read; decoding and every verdict are separate steps that work from that file.
+The design is in `docs/superpowers/specs/2026-12-19-csi-rig-design.md`.
+
+`protocol.py` is the single source of truth for the wire format. Anything else that speaks the
+format must be written to match it.
+
+## Commands
+
+Run from the repository root.
+
+```
+python -m csi_rig.board list                  # registered boards found, and ports skipped (with the reason)
+python -m csi_rig.board list --all            # every port on the machine, with USB ids; opens none
+python -m csi_rig.board register --port COM7 --name rx_a   # add a board to the registry
+python -m csi_rig.board hello --port COM7     # the board's HELLO
+python -m csi_rig.board cmd --port COM7 "set channel=11"   # one command; prints the ACK and any SETTINGS or LOG that follow
+python -m csi_rig.soak --port COM7 --size 534 --rate 400 --duration 600
+python -m csi_rig.soak --port COM7 --ramp [--step 20]   # raise the rate step by step to find the serial link's capacity
+```
+
+Exit codes: 0 ok / passed, 1 failed (soak) or non-zero ACK (`cmd`), 2 could not run.
+
+## Serial ports
+
+This machine is shared with other projects' serial devices, and USB ids cannot say whose board a
+port is (`303A:1001` is every ESP32 with native USB). A port is opened only if it is registered, or
+you name it with `--port`. `board register` opens the port you name, reads its HELLO and saves the
+board's name, MAC, USB ids and USB serial number to `csi_rig/boards.json` (it describes this machine's ports). A port is registered when its ids and USB serial number (case ignored) match an entry; a
+port with no serial number is never registered and must be named with `--port` each time.
+`board list` opens only registered ports, whatever their USB ids (the ids plus serial number must match the registry entry); every other port with known ids (`303A:1001`) is listed as "not opened". A registry file with a wrongly typed field is an error that names the file and the field (exit 2), not a crash.
+
+## Soak
+
+A soak has the board emit a known test pattern, then checks the file on disk. It writes `board.raw`,
+`board.index` and `soak_report.json` to `data/soak_<timestamp>/` (or `--out`), after checking free disk
+(refused below twice the expected size). The board's STATUS before and after the run gives its own
+count of the pattern records it generated. It passes only if records start at counter 0 with none
+missing, duplicated, damaged or of wrong content; the board dropped none; the host logged exactly the
+number the board says it generated; every record is the size asked for (a board that clamps `size=` fails); the link stayed up; the run lasted at least 99% of the requested
+time; and records arrived at no less than 99% of the requested rate. Otherwise `reasons` in the
+report (and the printed summary) lists each thing wrong. The summary's "bytes skipped in the run" is
+damage between the first and last pattern record; its CRC failure count is for the whole log, including
+anything before the run, and is not part of the verdict.
+
+`--ramp` runs one soak per rate (100 to 2000 records/s), each `--step` seconds (default 20), and stops
+at the first failure; `--duration` is not accepted with it. `ramp_report.json` is rewritten after every
+step. Capacity is the highest offered load that passed. `limit_found` is true only if a step ran and
+failed its verdict. If every rate passed, or a step could not run (port gone, no answer, rate refused:
+`stopped_by_error` holds the text), `limit_found` is false and capacity is only a lower bound. A ramp exits 0 if at least one step passed, else 1.
+
+## Loss report
+
+`accounting.py` splits the packets a sender transmitted into parts. Exact, counted from the log:
+`missing` (from sequence numbers), `unwitnessed`, and the damage counts (`bytes_skipped`, `crc_failures`,
+`unpack_failures`). `serial_dropped` is the board's own drop counter, exact only as its increase between
+STATUS records: drops after a boot's last STATUS are not in it.
+
+The board's drop counter is only known at STATUS records. A gap in the sequence is *witnessed* if both
+packets around it are in the same receiver boot and a STATUS of that boot lies after the gap; in the
+first boot of the log a STATUS must also lie before it (the counter may have been running before the log),
+while a boot that began inside the log counts from 0, so its first STATUS is enough. `unwitnessed` is the
+number of missing packets in gaps that are not (before the first STATUS of the log, after a boot's last
+STATUS, or across a receiver reboot); they cannot be split between the air and the board and are not
+attributed. A log with no STATUS records reports all loss as unwitnessed.
+
+For the witnessed gaps: `wire_lost` is an **upper bound** on the rig packets destroyed on the wire, provided
+every destroyed rig record is at least as long as the shorter neighbour. It is exact when the only damage
+inside a gap is destroyed rig records of the neighbours' length. Any other damage in the same gap (a record
+from another transmitter, STATUS records, garbage) is counted as rig loss once it adds up to a whole record
+length. So `over_air` is exact when `wire_lost` is 0 and every board drop lies in a witnessed gap, and
+otherwise a lower bound, with `over_air + wire_lost` the upper. `missing == unwitnessed + wire_lost +
+over_air + serial_dropped - unexplained`. A non-zero `unexplained` means the board reported more drops than
+there are witnessed gaps to hold them; `unexplained == 0` does not show that the split is right.
+`unexplained` can be non-zero with nothing wrong: drops a board makes after a reboot but before the new
+boot's first logged packet lie in the gap across the reboot (unwitnessed) and are also in `serial_dropped`.
+
+## Tests
+
+```
+python -m pytest tests -q
+python -m pytest tests --csi-port COM7     # names the port for tests that need a real board
+```
+
+`--csi-port` is recognised only when `tests` is among the pytest arguments.
