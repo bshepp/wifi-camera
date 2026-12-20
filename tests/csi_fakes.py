@@ -129,7 +129,7 @@ class FakeBoard:
     def __init__(self, ser: FakeSerial, rate_hz: float = 200, drop_at=(), drop_above_rate=None,
                  clock: FakeClock | None = None, rate_scale: float = 1.0,
                  dropped_before: int = 0, silent_loss_from: int | None = None,
-                 clamp_size: int | None = None):
+                 clamp_size: int | None = None, mac: bytes = b"\x02\x00\x00\x00\x00\x01"):
         self.ser, self.clock = ser, clock or FakeClock()
         self.rate_hz, self.size = rate_hz, self.PATTERN_SIZE
         self.drop_at, self.drop_above_rate = set(drop_at), drop_above_rate
@@ -144,7 +144,7 @@ class FakeBoard:
         self._status_ns = self._boot_ns + NS_PER_S
         self._lock = threading.RLock()
         self._frames = FrameReader()
-        self._hello = Hello(b"\x02\x00\x00\x00\x00\x01", 1, 9, 2, 8, 8, 1, "fake", "v6.1.1", 0xFA4EB0A7)
+        self._hello = Hello(mac, 1, 9, 2, 8, 8, 1, "fake", "v6.1.1", 0xFA4EB0A7)
         ser._on_write, ser._pump = self._on_write, self.service
 
     def _emit(self, rtype: int, payload: bytes) -> None:
@@ -299,3 +299,31 @@ def patch_link(monkeypatch, factory) -> None:
     monkeypatch.setattr(BoardLink, "open", lambda port, baud=3_000_000, raw=None: factory(raw))
     monkeypatch.setattr(soak, "SLEEP", factory.sleep)
     monkeypatch.setattr(board, "SLEEP", factory.sleep)
+
+
+def patch_ports(monkeypatch, rig: "FakeRig", macs: dict) -> dict:
+    """Make BoardLink.open(port) reach a fake board whose MAC is macs[port]; any other port cannot be opened.
+
+    Returns what was opened: {port: [the FakeSerial of each open, in order]}, so a test can see which
+    ports were touched and exactly what was written to each.
+    """
+    from csi_rig import board, soak
+    from csi_rig.serial_link import BoardLink
+    opened: dict = {}
+
+    def open_port(port, baud=3_000_000, raw=None):
+        if port not in macs:
+            raise serial.SerialException(f"could not open port {port!r}")
+        link = rig.factory(mac=macs[port])(raw)
+        opened.setdefault(port, []).append(rig._boards[-1][0])
+        return link
+    monkeypatch.setattr(BoardLink, "open", open_port)
+    monkeypatch.setattr(soak, "SLEEP", rig.sleep)
+    monkeypatch.setattr(board, "SLEEP", rig.sleep)
+    return opened
+
+
+def patch_listing(monkeypatch, ports: list) -> None:
+    """Make the system's port listing return these FakeListed ports, for every tool that lists ports."""
+    import serial.tools.list_ports
+    monkeypatch.setattr(serial.tools.list_ports, "comports", lambda: list(ports))

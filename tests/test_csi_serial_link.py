@@ -8,14 +8,16 @@ sys.path.insert(0, str(REPO))
 import pytest
 import serial
 
-from csi_rig.protocol import Ack, PatternRecord, Status, T_ACK, T_LOG, T_PATTERN, T_STATUS, encode_record
+from csi_rig.protocol import (Ack, Cmd, FrameReader, PatternRecord, Status, T_ACK, T_CMD, T_LOG, T_PATTERN,
+                              T_STATUS, encode_record)
 from csi_rig.rawlog import RawWriter, read_raw
 from csi_rig import serial_link
 from csi_rig.registry import KnownBoard
-from csi_rig.serial_link import (BoardLink, LinkClosed, LinkTimeout, candidate_ports, find_boards,
-                                 unregistered_ports)
+from csi_rig.serial_link import (BoardLink, LinkClosed, LinkTimeout, candidate_ports, crowded_ports, find_boards,
+                                 open_board, port_of_board, unregistered_ports)
 from csi_rig.testpattern import pattern_bytes
-from tests.csi_fakes import FailingCloseRaw, FakeBoard, FakeClock, FakeListed, FakeSerial, wait_until
+from tests.csi_fakes import (FailingCloseRaw, FakeBoard, FakeClock, FakeListed, FakeSerial, patch_listing,
+                             patch_ports, wait_until)
 
 
 REG7 = [KnownBoard("rx_a", "020000000001", 0x303A, 0x1001, "AA:BB:01")]
@@ -73,6 +75,156 @@ def test_a_named_unregistered_port_is_opened_and_not_listed_as_unopened():
         raise serial.SerialException("busy")
     _, skipped = find_boards(extra=["COM9"], _open=opener, _list=lambda: TWO_ESP32, registry=REG7)
     assert opened == ["COM7", "COM9"] and not any("not opened" in line for line in skipped)
+
+
+# ---- identity comes from the board's answer, not from its port ----
+# Bridge chips often report the same USB serial number on every board, so several registered boards may
+# share one USB identity. They are told apart by the MAC in their HELLO.
+
+MAC_A, MAC_B, MAC_C, MAC_Z = (bytes.fromhex(h) for h in ("020000000001", "020000000002", "0200000000cc",
+                                                         "0200000000ff"))
+SHARED_REG = [KnownBoard("rx_a", MAC_A.hex(), 0x10C4, 0xEA60, "0001"),
+              KnownBoard("rx_b", MAC_B.hex(), 0x10C4, 0xEA60, "0001")]
+
+
+def _shared(*devices):
+    return [FakeListed(d, 0x10C4, 0xEA60, "0001") for d in devices]
+
+
+def _commands(written) -> list[str]:
+    """The command lines the host wrote to a port."""
+    return [Cmd.unpack(r.payload).line for r in FrameReader().feed(bytes(written)) if r.rtype == T_CMD]
+
+
+def test_boards_sharing_a_usb_serial_are_all_asked_and_named_by_their_mac(monkeypatch, fake_rig):
+    opened = patch_ports(monkeypatch, fake_rig, {"COM7": MAC_B, "COM8": MAC_A})
+    patch_listing(monkeypatch, _shared("COM7", "COM8"))
+    boards, skipped = find_boards(registry=SHARED_REG)
+    assert [(b.port.device, b.name) for b in boards] == [("COM7", "rx_b"), ("COM8", "rx_a")]
+    assert skipped == [] and sorted(opened) == ["COM7", "COM8"]
+
+
+def test_more_ports_than_registered_boards_with_one_usb_identity_opens_none(monkeypatch, fake_rig):
+    opened = patch_ports(monkeypatch, fake_rig, {"COM7": MAC_A, "COM8": MAC_B, "COM9": MAC_Z})
+    patch_listing(monkeypatch, _shared("COM7", "COM8", "COM9"))
+    assert candidate_ports(registry=SHARED_REG) == []
+    assert [p.device for p in crowded_ports(registry=SHARED_REG)] == ["COM7", "COM8", "COM9"]
+    boards, skipped = find_boards(registry=SHARED_REG)
+    assert boards == [] and opened == {}
+    assert len(skipped) == 3 and all("not opened" in line and "--port" in line for line in skipped)
+
+
+def test_a_crowded_port_the_owner_names_is_opened_and_only_that_one(monkeypatch, fake_rig):
+    opened = patch_ports(monkeypatch, fake_rig, {"COM7": MAC_A, "COM8": MAC_B, "COM9": MAC_Z})
+    patch_listing(monkeypatch, _shared("COM7", "COM8", "COM9"))
+    boards, skipped = find_boards(extra=["COM8"], registry=SHARED_REG)
+    assert [(b.port.device, b.name) for b in boards] == [("COM8", "rx_b")] and list(opened) == ["COM8"]
+    assert len(skipped) == 2 and not any("COM8" in line for line in skipped)
+
+
+def test_a_registered_looking_port_with_another_board_on_it_gets_one_hello_and_is_dropped(monkeypatch, fake_rig):
+    """A registered board is unplugged and a device of another project, with the same USB identity, is in."""
+    reg = [KnownBoard("rx_a", MAC_A.hex(), 0x10C4, 0xEA60, "0001")]
+    opened = patch_ports(monkeypatch, fake_rig, {"COM7": MAC_Z})
+    patch_listing(monkeypatch, _shared("COM7"))
+    boards, skipped = find_boards(registry=reg)
+    assert boards == []
+    assert len(skipped) == 1 and "0200000000ff" in skipped[0] and "not a registered board" in skipped[0]
+    (ser,) = opened["COM7"]
+    assert _commands(ser.written) == ["hello"]
+
+
+def test_a_named_port_with_an_unregistered_board_is_returned_without_a_name(monkeypatch, fake_rig):
+    patch_ports(monkeypatch, fake_rig, {"COM9": MAC_Z})
+    boards, skipped = find_boards(extra=["COM9"], registry=SHARED_REG)
+    assert [(b.port.device, b.name, b.hello.mac) for b in boards] == [("COM9", None, MAC_Z)] and skipped == []
+
+
+def test_named_ports_may_be_given_as_any_iterable(monkeypatch, fake_rig):
+    patch_ports(monkeypatch, fake_rig, {"COM9": MAC_Z})
+    patch_listing(monkeypatch, [FakeListed("COM9", 0x303A, 0x1001, "ZZ")])
+    boards, skipped = find_boards(extra=iter(["COM9"]), registry=SHARED_REG)
+    assert [b.port.device for b in boards] == ["COM9"] and skipped == []       # named, so not "not opened"
+
+
+def test_port_of_board_asks_only_the_ports_with_that_boards_usb_identity(monkeypatch, fake_rig):
+    reg = SHARED_REG + [KnownBoard("tx", MAC_C.hex(), 0x303A, 0x1001, "AA:CC")]
+    opened = patch_ports(monkeypatch, fake_rig, {"COM5": MAC_C, "COM7": MAC_B, "COM8": MAC_A})
+    patch_listing(monkeypatch, [FakeListed("COM5", 0x303A, 0x1001, "AA:CC")] + _shared("COM7", "COM8"))
+    assert port_of_board("rx_a", registry=reg) == "COM8"
+    assert sorted(opened) == ["COM7", "COM8"]
+    assert all(_commands(ser.written) == ["hello"] for sers in opened.values() for ser in sers)
+    assert port_of_board("tx", registry=reg) == "COM5"
+
+
+def test_port_of_board_says_why_it_cannot_find_a_board(monkeypatch, fake_rig):
+    opened = patch_ports(monkeypatch, fake_rig, {"COM7": MAC_B, "COM8": MAC_A, "COM9": MAC_Z})
+    patch_listing(monkeypatch, _shared("COM7"))
+    with pytest.raises(LookupError, match="no board named 'nope'.*rx_a, rx_b"):
+        port_of_board("nope", registry=SHARED_REG)
+    with pytest.raises(LookupError, match="'rx_a'.*was not found.*COM7.*020000000002"):
+        port_of_board("rx_a", registry=SHARED_REG)              # only rx_b is plugged in
+    opened.clear()
+    patch_listing(monkeypatch, _shared("COM7", "COM8", "COM9"))
+    with pytest.raises(LookupError, match="--port"):
+        port_of_board("rx_a", registry=SHARED_REG)              # three ports for two registered boards
+    assert opened == {}
+
+
+def test_crowding_compares_usb_serial_numbers_without_regard_to_case():
+    reg = [KnownBoard("rx_a", MAC_A.hex(), 0x10C4, 0xEA60, "AbC")]
+    ports = [FakeListed("COM7", 0x10C4, 0xEA60, "abc"), FakeListed("COM8", 0x10C4, 0xEA60, "ABC")]
+    assert candidate_ports(_list=lambda: ports, registry=reg) == []
+    assert [p.device for p in crowded_ports(_list=lambda: ports, registry=reg)] == ["COM7", "COM8"]
+
+
+def test_one_crowded_usb_identity_does_not_hold_back_another():
+    reg = SHARED_REG[:1] + [KnownBoard("tx", MAC_C.hex(), 0x303A, 0x1001, "AA:CC")]
+    ports = _shared("COM7", "COM8") + [FakeListed("COM5", 0x303A, 0x1001, "AA:CC")]
+    assert [p.device for p in candidate_ports(_list=lambda: ports, registry=reg)] == ["COM5"]
+    assert [p.device for p in crowded_ports(_list=lambda: ports, registry=reg)] == ["COM7", "COM8"]
+
+
+def test_open_board_returns_a_link_on_which_the_registered_mac_has_answered(monkeypatch, fake_rig):
+    opened = patch_ports(monkeypatch, fake_rig, {"COM7": MAC_B, "COM8": MAC_A})
+    patch_listing(monkeypatch, _shared("COM7", "COM8"))
+    link = open_board("rx_a", registry=SHARED_REG)
+    try:
+        assert link.hello().mac == MAC_A
+        assert [_commands(ser.written) for ser in opened["COM7"]] == [["hello"]]       # rx_b: asked, nothing more
+        assert len(opened["COM8"]) == 2                                                 # asked, then opened for use
+        assert _commands(opened["COM8"][1].written)[0] == "hello"                       # asked again on that link
+    finally:
+        link.close()
+
+
+def test_open_board_refuses_a_port_that_answers_differently_once_opened_for_use(fake_rig):
+    """The answer that found the port came from a link that was closed. A different device may be there now."""
+    reg = [KnownBoard("rx_a", MAC_A.hex(), 0x10C4, 0xEA60, "0001")]
+    answers = iter([MAC_A, MAC_Z])
+    sers = []
+
+    def opener(port, **kw):
+        link = fake_rig.factory(mac=next(answers))(kw.get("raw"))
+        sers.append(fake_rig._boards[-1][0])
+        return link
+    with pytest.raises(LookupError, match="0200000000ff.*nothing more sent"):
+        open_board("rx_a", _open=opener, _list=lambda: _shared("COM7"), registry=reg)
+    assert [_commands(ser.written) for ser in sers] == [["hello"], ["hello"]]
+    wait_until(lambda: sers[1]._closed)
+
+
+def test_a_test_cannot_open_a_real_serial_port():
+    with pytest.raises(AssertionError, match="real serial port"):
+        BoardLink.open("COM_NOT_A_REAL_PORT")
+
+
+def test_the_default_listing_and_opener_are_looked_up_when_called(monkeypatch, fake_rig):
+    """Tools that call find_boards() with no arguments must see a patched listing, never this machine's ports."""
+    patch_ports(monkeypatch, fake_rig, {"COM7": MAC_A})
+    patch_listing(monkeypatch, _shared("COM7"))
+    boards, _ = find_boards(registry=[KnownBoard("rx_a", MAC_A.hex(), 0x10C4, 0xEA60, "0001")])
+    assert [b.name for b in boards] == ["rx_a"]
 
 
 def test_close_reports_a_reader_that_does_not_stop(monkeypatch, fake_serial):

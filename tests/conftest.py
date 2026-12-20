@@ -35,6 +35,25 @@ def isolated_registry(tmp_path, monkeypatch):
     (tmp_path / "registry").mkdir()
 
 
+@pytest.fixture(autouse=True)
+def no_real_ports(request, monkeypatch):
+    """No test lists this machine's real serial ports, and none can open one: the listing is empty and
+    opening a real port fails the test. Tests reach fake boards by replacing BoardLink.open.
+
+    Hardware tests (marked hil, or using the csi_port fixture) are the exception: they are given a real
+    port on purpose.
+    """
+    if request.node.get_closest_marker("hil") or "csi_port" in request.fixturenames:
+        return
+    import serial
+    import serial.tools.list_ports
+
+    def refuse(self, *args, **kwargs):
+        raise AssertionError(f"a test tried to open the real serial port {self.port!r}")
+    monkeypatch.setattr(serial.tools.list_ports, "comports", lambda: [])
+    monkeypatch.setattr(serial.Serial, "open", refuse)
+
+
 # ---- simulated board (no hardware) ----
 
 @pytest.fixture

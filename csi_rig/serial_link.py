@@ -2,11 +2,26 @@
 
 Port safety: this machine is shared with other projects' serial devices (GPS
 receivers, software radios, other ESP32s). USB ids alone are never enough: every
-ESP32 with native USB has the ids in KNOWN_USB_IDS. A port is opened only if it is
-registered (registry.py: ids plus USB serial number, added with `board register`,
-whatever its ids), or the owner named it. Ports with ids in KNOWN_USB_IDS that are
-not registered are reported and left alone. Nothing is written to any
-other port, and a port that is busy is skipped, not retried.
+ESP32 with native USB has the ids in KNOWN_USB_IDS. A port is opened only if the
+owner named it, or its USB ids and serial number match a registered board
+(registry.py, added with `board register`, whatever its ids). Ports with ids in
+KNOWN_USB_IDS that are not registered are reported and left alone. Nothing is
+written to any other port, and a port that is busy is skipped, not retried.
+
+Which board is on a port is decided by asking it: the MAC in its HELLO, looked up
+in the registry. The USB serial number cannot decide that, because bridge chips
+often report the same one on every board. Two consequences are enforced here:
+
+- A port opened because it matches the registry is sent `hello` and nothing else.
+  If the MAC that answers is not a registered board, the port is closed and
+  reported, and no tool uses it.
+- If more listed ports share a USB identity than there are registered boards with
+  that identity, at least one of them is not a rig board and nothing but opening
+  them could say which. None of them is opened until the owner names it.
+
+What this cannot prevent: a device of another project that shares a registered
+board's USB identity, plugged in while that board is away, is opened and sent one
+`hello` before it is dropped.
 
 BoardLink logs every byte exactly as read, to the raw log, before anything
 decodes it.
@@ -14,7 +29,7 @@ decodes it.
 import threading
 import time
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Iterable, NamedTuple
 
 import serial
 import serial.tools.list_ports
@@ -22,7 +37,8 @@ import serial.tools.list_ports
 from csi_rig.protocol import (Ack, Cmd, FrameReader, Hello, ProtocolError, Record, T_ACK, T_CMD,
                               T_HELLO, encode_record)
 from csi_rig.rawlog import RawWriter
-from csi_rig.registry import KnownBoard, is_registered, load_registry
+from csi_rig.registry import (KnownBoard, boards_with_identity, find_by_mac, is_registered, load_registry,
+                              require_board)
 
 KNOWN_USB_IDS: set[tuple[int, int]] = {(0x303A, 0x1001)}     # Espressif USB Serial/JTAG
 READ_TIMEOUT_S = 0.05
@@ -46,7 +62,17 @@ class PortInfo:
     description: str
 
 
-def all_ports(_list=serial.tools.list_ports.comports) -> list[PortInfo]:
+def _comports():
+    """The system's port listing, looked up when called so that tests can replace it."""
+    return serial.tools.list_ports.comports()
+
+
+def _open_port(port: str, **kw) -> "BoardLink":
+    """BoardLink.open, looked up when called so that tests can replace it."""
+    return BoardLink.open(port, **kw)
+
+
+def all_ports(_list=_comports) -> list[PortInfo]:
     """Every port the system lists. Opens nothing."""
     return [PortInfo(p.device, p.vid, p.pid, p.serial_number, p.description or "") for p in _list()]
 
@@ -55,16 +81,46 @@ def _known_ids(p: PortInfo) -> bool:
     return (p.vid, p.pid) in KNOWN_USB_IDS
 
 
-def candidate_ports(extra: Iterable[str] = (), _list=serial.tools.list_ports.comports,
+def _usb_identity(vid, pid, serial_number) -> tuple:
+    return vid, pid, (serial_number or "").lower()
+
+
+def _crowded(listed: list[PortInfo], registry: list[KnownBoard]) -> list[PortInfo]:
+    """Of these ports, the registered-looking ones that outnumber the boards registered with their USB identity."""
+    matching = [p for p in listed if is_registered(p.vid, p.pid, p.serial_number, registry)]
+    out = []
+    for p in matching:
+        identity = _usb_identity(p.vid, p.pid, p.serial_number)
+        ports = sum(_usb_identity(q.vid, q.pid, q.serial_number) == identity for q in matching)
+        if ports > len(boards_with_identity(p.vid, p.pid, p.serial_number, registry)):
+            out.append(p)
+    return out
+
+
+def crowded_ports(_list=_comports, registry: list[KnownBoard] | None = None) -> list[PortInfo]:
+    """Ports that match registered boards but outnumber them, so one of them is not a rig board. Opens nothing.
+
+    Several boards may share one USB identity. If more listed ports have an identity than there are
+    registered boards with it, nothing but opening them could say which is the stranger, so none of
+    them is opened unless the owner names it.
+    """
+    registry = load_registry() if registry is None else registry
+    return _crowded(all_ports(_list), registry)
+
+
+def candidate_ports(extra: Iterable[str] = (), _list=_comports,
                     registry: list[KnownBoard] | None = None) -> list[PortInfo]:
-    """Every listed port that is registered, then the ports the owner named. Nothing else.
+    """Every listed port that may be opened: those matching a registered board, then those the owner named.
 
     The registry match (ids and USB serial number) is the test; KNOWN_USB_IDS does not gate it, so a
-    registered UART-bridge board is found.
+    registered UART-bridge board is found. Crowded ports (see crowded_ports) are left out unless named.
+    A match says the port may be asked who it is, not which board is on it.
     """
     registry = load_registry() if registry is None else registry
     listed = all_ports(_list)
-    out = [p for p in listed if is_registered(p.vid, p.pid, p.serial_number, registry)]
+    crowded = {p.device for p in _crowded(listed, registry)}
+    out = [p for p in listed
+           if is_registered(p.vid, p.pid, p.serial_number, registry) and p.device not in crowded]
     for name in extra:
         if any(p.device.upper() == name.upper() for p in out):
             continue
@@ -73,8 +129,7 @@ def candidate_ports(extra: Iterable[str] = (), _list=serial.tools.list_ports.com
     return out
 
 
-def unregistered_ports(_list=serial.tools.list_ports.comports,
-                       registry: list[KnownBoard] | None = None) -> list[PortInfo]:
+def unregistered_ports(_list=_comports, registry: list[KnownBoard] | None = None) -> list[PortInfo]:
     """Ports with known USB ids that are not registered. Opens nothing."""
     registry = load_registry() if registry is None else registry
     return [p for p in all_ports(_list)
@@ -219,31 +274,123 @@ class BoardLink:
             self._cond.notify_all()
 
 
-def find_boards(extra: Iterable[str] = (), _open=BoardLink.open, _list=serial.tools.list_ports.comports,
-                registry: list[KnownBoard] | None = None) -> tuple[list[tuple[PortInfo, Hello]], list[str]]:
+class FoundBoard(NamedTuple):
+    port: PortInfo
+    hello: Hello
+    name: str | None        # the registry's name for the MAC that answered; None if that MAC is not registered
+
+
+def _ask(info: PortInfo, _open) -> Hello | str:
+    """Open one port, send `hello` and nothing else, close it. Returns the HELLO, or why there is none."""
+    try:
+        link = _open(info.device)
+    except (serial.SerialException, OSError) as exc:
+        return f"{info.device}: could not open ({exc})"
+    try:
+        return link.hello()
+    except (LinkTimeout, LinkClosed) as exc:
+        return f"{info.device}: no HELLO ({exc})"
+    finally:
+        link.close()
+
+
+def _crowded_line(info: PortInfo) -> str:
+    return (f"{info.device}: not opened (more ports than registered boards share its USB identity, "
+            f"{info.vid:04x}:{info.pid:04x} serial {info.serial_number}, so one of them is not a rig board); "
+            f"name it with --port to open it")
+
+
+def find_boards(extra: Iterable[str] = (), _open=_open_port, _list=_comports,
+                registry: list[KnownBoard] | None = None) -> tuple[list[FoundBoard], list[str]]:
     """Ask each candidate port for HELLO. Returns the boards found and one line per port skipped.
 
-    Ports with known USB ids that are not registered are listed as skipped and never opened.
+    Each board is named by looking its MAC up in the registry. A port that was opened only because it
+    matches the registry, and answers with a MAC that is not registered, is not a rig board: it is
+    reported as skipped. A port the owner named is returned whoever answers, with name None if the
+    board is not registered. Ports with known USB ids that are not registered, and crowded ports, are
+    listed as skipped and never opened.
     """
     registry = load_registry() if registry is None else registry
-    boards: list[tuple[PortInfo, Hello]] = []
+    extra = list(extra)
+    named = {name.upper() for name in extra}
+    boards: list[FoundBoard] = []
     skipped: list[str] = []
     for info in candidate_ports(extra, _list, registry):
-        try:
-            link = _open(info.device)
-        except (serial.SerialException, OSError) as exc:
-            skipped.append(f"{info.device}: could not open ({exc})")
+        answer = _ask(info, _open)
+        if isinstance(answer, str):
+            skipped.append(answer)
             continue
-        try:
-            boards.append((info, link.hello()))
-        except (LinkTimeout, LinkClosed) as exc:
-            skipped.append(f"{info.device}: no HELLO ({exc})")
-        finally:
-            link.close()
-    named = {name.upper() for name in extra}
+        known = find_by_mac(answer.mac.hex(), registry)
+        if known is None and info.device.upper() not in named:
+            skipped.append(f"{info.device}: answered as mac {answer.mac.hex()}, which is not a registered board; "
+                           f"closed, nothing more sent")
+            continue
+        boards.append(FoundBoard(info, answer, known.name if known else None))
+    for info in crowded_ports(_list, registry):
+        if info.device.upper() not in named:
+            skipped.append(_crowded_line(info))
     for info in unregistered_ports(_list, registry):
         if info.device.upper() in named:
             continue                    # the owner named it, so it was opened above
         skipped.append(f"{info.device}: not opened (unregistered {info.vid:04x}:{info.pid:04x} device, "
                        f"serial {info.serial_number or 'none'}); name it with --port to open it")
     return boards, skipped
+
+
+def port_of_board(name: str, _open=_open_port, _list=_comports,
+                  registry: list[KnownBoard] | None = None) -> str:
+    """The port the registered board `name` is on, found by asking. LookupError says why if it is not found.
+
+    Only ports whose USB ids and serial number match that board's registry entry are opened. Each is
+    sent `hello` and nothing else, and the board is the one whose HELLO carries the registered MAC.
+    """
+    registry = load_registry() if registry is None else registry
+    entry = require_board(name, registry)
+    identity = _usb_identity(entry.vid, entry.pid, entry.usb_serial)
+
+    def could_be(p: PortInfo) -> bool:
+        return _usb_identity(p.vid, p.pid, p.serial_number) == identity
+    if any(could_be(p) for p in crowded_ports(_list, registry)):
+        raise LookupError(f"board {name!r}: more ports than registered boards share its USB identity "
+                          f"({entry.vid:04x}:{entry.pid:04x} serial {entry.usb_serial}), so one of them is not a "
+                          f"rig board and none was opened; name the port with --port")
+    tried: list[str] = []
+    for info in candidate_ports((), _list, registry):
+        if not could_be(info):
+            continue
+        answer = _ask(info, _open)
+        if isinstance(answer, str):
+            tried.append(answer)
+        elif answer.mac.hex() == entry.mac.lower():
+            return info.device
+        else:
+            tried.append(f"{info.device}: answered as mac {answer.mac.hex()}")
+    detail = "; ".join(tried) if tried else "no listed port has its USB ids and serial number"
+    raise LookupError(f"board {name!r} (mac {entry.mac}) was not found: {detail}")
+
+
+def open_board(name: str, raw: RawWriter | None = None, _open=_open_port, _list=_comports,
+               registry: list[KnownBoard] | None = None) -> "BoardLink":
+    """Open the registered board `name` for use. LookupError says why if that cannot be done.
+
+    Its port is found by asking (port_of_board), on a link that is then closed. So the port is opened
+    again for use, and before anything else is sent the board is asked once more on that link: the
+    link returned is one on which the registered MAC has answered. If something else answers, the
+    link is closed with nothing but `hello` sent.
+    """
+    registry = load_registry() if registry is None else registry
+    entry = require_board(name, registry)
+    port = port_of_board(name, _open, _list, registry)
+    link = _open(port, raw=raw)
+    try:
+        mac = link.hello().mac.hex()
+    except (LinkTimeout, LinkClosed) as exc:
+        link.close()
+        raise LookupError(f"board {name!r}: {port} answered when asked, then gave no HELLO once opened "
+                          f"for use ({exc})") from exc
+    if mac != entry.mac.lower():
+        link.close()
+        raise LookupError(f"board {name!r}: {port} answered as mac {mac} once opened for use, not {entry.mac}; "
+                          f"closed, nothing more sent")
+    return link
+

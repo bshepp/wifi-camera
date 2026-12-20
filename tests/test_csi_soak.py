@@ -12,7 +12,9 @@ from csi_rig.board import main as board_main  # noqa: E402
 from csi_rig.protocol import T_SETTINGS, encode_record  # noqa: E402
 from csi_rig.serial_link import BoardLink, LinkTimeout  # noqa: E402
 from csi_rig.soak import SoakError, check_disk, main as soak_main, ramp, soak  # noqa: E402
-from tests.csi_fakes import patch_link  # noqa: E402
+from csi_rig.protocol import Cmd, FrameReader, T_CMD  # noqa: E402
+from csi_rig.registry import KnownBoard, save_registry  # noqa: E402
+from tests.csi_fakes import FakeListed, patch_link, patch_listing, patch_ports  # noqa: E402
 
 
 def test_soak_passes_on_a_clean_board(tmp_path, fake_board_factory, fake_sleep):
@@ -388,3 +390,78 @@ def test_duration_with_ramp_is_refused(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(BoardLink, "open", lambda *a, **k: pytest.fail("opened a port"))
     assert soak_main(["--port", "COM7", "--ramp", "--duration", "30", "--out", str(tmp_path / "r")]) == 2
     assert "--duration" in capsys.readouterr().out and not (tmp_path / "r").exists()
+
+
+# ---- the tools, by board name ----
+
+_MAC_A, _MAC_B = bytes.fromhex("020000000001"), bytes.fromhex("020000000002")
+
+
+def _two_boards_sharing_a_usb_serial(monkeypatch, fake_rig):
+    """rx_a and rx_b registered, both bridges reporting serial 0001; rx_b is on COM7 and rx_a on COM8."""
+    save_registry([KnownBoard("rx_a", _MAC_A.hex(), 0x10C4, 0xEA60, "0001"),
+                   KnownBoard("rx_b", _MAC_B.hex(), 0x10C4, 0xEA60, "0001")])
+    patch_listing(monkeypatch, [FakeListed("COM7", 0x10C4, 0xEA60, "0001"), FakeListed("COM8", 0x10C4, 0xEA60, "0001")])
+    return patch_ports(monkeypatch, fake_rig, {"COM7": _MAC_B, "COM8": _MAC_A})
+
+
+def _commands(written) -> list[str]:
+    return [Cmd.unpack(r.payload).line for r in FrameReader().feed(bytes(written)) if r.rtype == T_CMD]
+
+
+def test_board_list_names_each_board_by_the_mac_it_reports(monkeypatch, fake_rig, capsys):
+    _two_boards_sharing_a_usb_serial(monkeypatch, fake_rig)
+    assert board_main(["list"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("COM7  rx_b  mac 020000000002")
+    assert lines[1].startswith("COM8  rx_a  mac 020000000001")
+
+
+def test_board_hello_and_cmd_by_board_name(monkeypatch, fake_rig, capsys):
+    opened = _two_boards_sharing_a_usb_serial(monkeypatch, fake_rig)
+    assert board_main(["hello", "--board", "rx_a"]) == 0
+    assert "mac 020000000001" in capsys.readouterr().out
+    assert board_main(["cmd", "--board", "rx_b", "ping"]) == 0
+    assert "pong" in capsys.readouterr().out
+    assert _commands(opened["COM7"][-1].written) == ["hello", "ping"]      # asked again on the link used, then the command
+    assert board_main(["hello", "--board", "nope"]) == 2
+    assert "no board named" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("argv", [["hello", "--port", "COM7", "--board", "rx_a"], ["hello"], ["cmd", "ping"]])
+def test_board_needs_exactly_one_of_port_and_board(argv):
+    with pytest.raises(SystemExit) as stop:
+        board_main(argv)
+    assert stop.value.code == 2
+
+
+def test_soak_by_board_name_runs_on_that_boards_port(tmp_path, monkeypatch, fake_rig, capsys):
+    opened = _two_boards_sharing_a_usb_serial(monkeypatch, fake_rig)
+    assert soak_main(["--board", "rx_a", "--duration", "2", "--out", str(tmp_path / "s")]) == 0
+    assert len(opened["COM8"]) == 2                 # asked who it is, then used for the run
+    assert [_commands(ser.written) for ser in opened["COM7"]] == [["hello"]]       # rx_b: asked, nothing more
+    assert "pattern" in " ".join(_commands(opened["COM8"][1].written))
+    assert soak_main(["--board", "nope", "--out", str(tmp_path / "t")]) == 2
+    assert "no board named" in capsys.readouterr().out
+    assert not (tmp_path / "t").exists()
+
+
+def test_soak_by_board_name_opens_nothing_when_the_disk_check_refuses(tmp_path, monkeypatch, fake_rig):
+    opened = _two_boards_sharing_a_usb_serial(monkeypatch, fake_rig)
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: (10**12, 10**12, 1000))
+    assert soak_main(["--board", "rx_a", "--duration", "600", "--out", str(tmp_path / "b")]) == 2
+    assert opened == {} and not (tmp_path / "b").exists()
+
+
+def test_soak_by_board_name_when_the_board_is_not_plugged_in_is_could_not_run(tmp_path, monkeypatch, fake_rig, capsys):
+    _two_boards_sharing_a_usb_serial(monkeypatch, fake_rig)
+    patch_listing(monkeypatch, [FakeListed("COM7", 0x10C4, 0xEA60, "0001")])         # only rx_b is plugged in
+    assert soak_main(["--board", "rx_a", "--duration", "2", "--out", str(tmp_path / "s")]) == 2
+    assert "was not found" in capsys.readouterr().out
+
+
+def test_soak_needs_exactly_one_of_port_and_board(tmp_path):
+    for argv in (["--out", str(tmp_path / "x")], ["--port", "COM7", "--board", "rx_a"]):
+        with pytest.raises(SystemExit) as stop:
+            soak_main(argv)
+        assert stop.value.code == 2

@@ -6,6 +6,8 @@ not pass, and the report says why.
     python -m csi_rig.soak --port P --size 534 --rate 400 --duration 600 [--out DIR]
     python -m csi_rig.soak --port P --ramp [--step SECONDS] [--out DIR]     (--duration is not allowed with --ramp)
 
+In place of --port P, --board N runs on the registered board named N; its port is found by asking.
+
 Exit codes: 0 passed, 1 failed, 2 could not run. With --ramp: 0 if at least one step passed, else 1.
 """
 import argparse
@@ -22,7 +24,8 @@ from csi_rig.accounting import PatternReport, verify_pattern
 from csi_rig.decode import decode_file
 from csi_rig.protocol import PATTERN_RECORD_OVERHEAD, Hello
 from csi_rig.rawlog import RawWriter
-from csi_rig.serial_link import BoardLink, LinkClosed, LinkTimeout
+from csi_rig.registry import load_registry, require_board
+from csi_rig.serial_link import BoardLink, LinkClosed, LinkTimeout, open_board
 
 SLEEP = time.sleep                  # looked up when main runs, so tests can substitute a fake clock
 HELLO_TIMEOUT_S = 2.0
@@ -224,7 +227,9 @@ def _summary(rep: SoakReport) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m csi_rig.soak", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--port", required=True)
+    which = ap.add_mutually_exclusive_group(required=True)
+    which.add_argument("--port", help="the port to open")
+    which.add_argument("--board", help="a registered board's name; its port is found by asking")
     ap.add_argument("--size", type=int, default=534)
     ap.add_argument("--rate", type=float, default=400)
     ap.add_argument("--duration", type=float, default=None, help="seconds (default 600); not with --ramp")
@@ -239,9 +244,22 @@ def main(argv=None) -> int:
     out_dir = args.out or Path("data") / f"soak_{datetime.now():%Y%m%d_%H%M%S}"
     need = ((args.size + PATTERN_RECORD_OVERHEAD) * sum(DEFAULT_RATES) * args.step if args.ramp
             else (args.size + PATTERN_RECORD_OVERHEAD) * args.rate * duration)
+    if args.board is not None:
+        try:
+            require_board(args.board, load_registry())      # a name that is not registered: say so before anything
+        except (LookupError, ValueError) as exc:
+            print(f"could not run: {exc}")
+            return 2
+
+    def factory(raw):
+        if args.board is None:
+            return BoardLink.open(args.port, raw=raw)
+        try:
+            return open_board(args.board, raw=raw)          # finds the port by asking, each time it is opened
+        except (LookupError, ValueError) as exc:
+            raise SoakError(str(exc)) from exc
     try:
         check_disk(out_dir, int(need))
-        factory = lambda raw: BoardLink.open(args.port, raw=raw)    # noqa: E731
         if args.ramp:
             result = ramp(factory, out_dir, args.size, step_s=args.step, sleep=SLEEP)
             for s in result["steps"]:

@@ -32,12 +32,15 @@ a board are skipped unless `--csi-port` names one.
 
 **Rules for all rig work:**
 
-- Serial ports: open a port only if the owner names it or the board is
-  registered in `csi_rig/boards.json`. Never open or write to any other port;
-  other projects' boards share this machine.
+- Serial ports: open a port only if the owner names it or its USB ids and
+  serial number match a board registered in `csi_rig/boards.json`. Never open
+  or write to any other port; other projects' boards share this machine. A
+  board is identified by asking it (the MAC in its HELLO), never by its USB
+  serial number, which several boards may share. Send nothing but `hello` to a
+  port until a registered MAC has answered.
 - Privacy: no real address of an unlisted device leaves a receiver, no payload
   of a non-rig frame is stored, and camera frames stay on local disk under the
-  git-ignored `data/`.
+  git-ignored `data/`. Video is recorded only of people who have agreed to it.
 - The rig transmits. Never run it at the owner's workplace or at Noisebridge.
 
 ## Hardware Architecture (SDR rig)

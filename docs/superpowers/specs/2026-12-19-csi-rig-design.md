@@ -120,6 +120,13 @@ These would make the work a failure even if everything runs:
   that anyone holding the salt could try them all. Hence a secret key that is
   thrown away. Camera frames show people and stay on local disks under the
   gitignored `data/`.
+- **Consent to video.** Video is recorded only of people who have agreed to
+  it: the owner, and anyone else in the camera's view only with their consent.
+  The camera runs only during a session the owner starts and ends. A session
+  that caught someone who had not agreed is not kept. *Added 2026-12-20 at the
+  owner's instruction. The owner notes that this rule, like the imaging policy
+  of the other projects, has to be revisited before any camera runs
+  constantly.*
 - **Shared machines.** Other projects use the same computers. Offline jobs run
   at low priority with few threads, and check free RAM, GPU and disk first.
   Heavy training runs on AWS, as the project already does.
@@ -303,6 +310,17 @@ expected laptop. This costs a second camera backend.
   `board register`). USB ids alone are not enough, because every ESP32 with
   native USB shares them and the machine has other projects' boards on it.
   The first time a board is plugged in, its port is named once to register it.
+  *Amended 2026-12-20 at the owner's instruction, after the inventory showed
+  all three of the owner's ESP32 devkits reporting the same USB serial number,
+  `0001`:* the USB serial number says only that a port may be opened and asked.
+  It never says which board is there, and several registered boards may share
+  one. A board is identified by the MAC in its hello, as the first sentence of
+  this item says, and a tool may be given a board's name in place of a port.
+  A port opened because it matches the registry is sent `hello` and nothing
+  else; if the MAC that answers is not registered, the port is closed and not
+  used. If more ports share a USB identity than there are registered boards
+  with it, one of them is not a rig board, and none is opened until the owner
+  names it (builder's call, for the owner to check).
 - **Raw first.** Each receiver's byte stream goes to disk verbatim. Beside it
   goes an index of host read times: for each read, the byte offset, a monotonic
   clock reading and the wall-clock time. Decoding is a separate step that can

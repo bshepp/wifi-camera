@@ -16,21 +16,49 @@ python -m csi_rig.board list                  # registered boards found, and por
 python -m csi_rig.board list --all            # every port on the machine, with USB ids; opens none
 python -m csi_rig.board register --port COM7 --name rx_a   # add a board to the registry
 python -m csi_rig.board hello --port COM7     # the board's HELLO
+python -m csi_rig.board hello --board rx_a    # the same, by name: the tool finds rx_a's port by asking
 python -m csi_rig.board cmd --port COM7 "set channel=11"   # one command; prints the ACK and any SETTINGS or LOG that follow
 python -m csi_rig.soak --port COM7 --size 534 --rate 400 --duration 600
 python -m csi_rig.soak --port COM7 --ramp [--step 20]   # raise the rate step by step to find the serial link's capacity
 ```
+
+`hello`, `cmd` and `soak` take either `--port` or `--board <name>`.
 
 Exit codes: 0 ok / passed, 1 failed (soak) or non-zero ACK (`cmd`), 2 could not run.
 
 ## Serial ports
 
 This machine is shared with other projects' serial devices, and USB ids cannot say whose board a
-port is (`303A:1001` is every ESP32 with native USB). A port is opened only if it is registered, or
-you name it with `--port`. `board register` opens the port you name, reads its HELLO and saves the
-board's name, MAC, USB ids and USB serial number to `csi_rig/boards.json` (it describes this machine's ports). A port is registered when its ids and USB serial number (case ignored) match an entry; a
-port with no serial number is never registered and must be named with `--port` each time.
-`board list` opens only registered ports, whatever their USB ids (the ids plus serial number must match the registry entry); every other port with known ids (`303A:1001`) is listed as "not opened". A registry file with a wrongly typed field is an error that names the file and the field (exit 2), not a crash.
+port is (`303A:1001` is every ESP32 with native USB). A port is opened only if you name it with
+`--port`, or its USB ids and USB serial number (case ignored) match a registered board.
+
+**A board is its MAC.** `board register` opens the port you name, reads its HELLO and saves the
+board's name, MAC, USB ids and USB serial number to `csi_rig/boards.json` (it describes this
+machine's ports). The USB details only say a port may be opened and asked. Which board is on it is
+decided by the MAC in its HELLO, because the USB serial number is often the same on every board
+(bridge chips commonly all report `0001`). So:
+
+- Several registered boards may share one USB serial number. `board list` asks each and prints its
+  name; `--board rx_a` finds `rx_a` the same way, then opens that port for use and asks once more on
+  that link before it sends anything else.
+- A port opened because it matches the registry is sent `hello` and nothing else. If the MAC that
+  answers is not registered, the port is closed and listed as skipped.
+- If more ports share a USB identity than there are registered boards with it, one of them is not a
+  rig board. None of them is opened, and each is listed as "not opened", until you name it with
+  `--port`.
+- Registering a board under a name that is taken, or a board that is already registered, replaces
+  the old entry and says so. One entry per board, one board per name.
+- A port with no serial number is never registered and must be named with `--port` each time. A
+  board cannot be registered under an empty name.
+- Every other port with known ids (`303A:1001`) is listed as "not opened".
+
+What this cannot prevent: a device of another project that shares a registered board's USB
+identity, plugged in while that board is away, is opened and sent one `hello` before it is dropped.
+Ports are opened with DTR and RTS held low so that opening does not reset a board; that is untested
+until a real board is connected.
+
+A registry file with a wrongly typed field, or two entries with one name or one MAC, is an error
+that names the file and the field (exit 2), not a crash.
 
 ## Soak
 

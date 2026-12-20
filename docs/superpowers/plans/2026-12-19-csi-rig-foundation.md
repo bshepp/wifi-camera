@@ -17,7 +17,7 @@
 - **No silent loss.** A record is sent whole or dropped and counted. Nothing partial goes on the wire.
 - **The board does not transmit in this plan.** No ESP-NOW send, no scan, no connect.
 - **Privacy.** Nothing about a device that is not on the named list leaves the board. Ambient logging is not implemented here.
-- **Serial ports.** Open a port only if the owner names it, or if its USB ids and USB serial number are in the board registry (`csi_rig/boards.json`, written by `python -m csi_rig.board register`). USB ids alone are never enough: `303A:1001` is every ESP32 with native USB. `KNOWN_USB_IDS` only marks a port as a likely board to tell the owner about; it opens nothing. Never write to any other port. A busy port is skipped, not retried.
+- **Serial ports.** Open a port only if the owner names it, or if its USB ids and USB serial number are in the board registry (`csi_rig/boards.json`, written by `python -m csi_rig.board register`). USB ids alone are never enough: `303A:1001` is every ESP32 with native USB. `KNOWN_USB_IDS` only marks a port as a likely board to tell the owner about; it opens nothing. Never write to any other port. A busy port is skipped, not retried. A board is identified by the MAC in its HELLO, never by its USB serial number, which several boards may share: send a port nothing but `hello` until a registered MAC has answered, and open none of a group of ports that outnumbers the registered boards sharing its USB identity unless the owner names it.
 - **Shared machine.** Check free disk before writing; refuse below twice the expected size. Stop only processes this work started. Offline jobs use few threads.
 - **Out of bounds.** Do not modify `capture.py`, anything under `radar_test_915mhz/`, `F:\utility-projects\machines`, or the inventory.
 - **Do not name anything `lib/`, `build/` or `*.raw` inside the source tree.** The repo's `.gitignore` ignores them.
@@ -71,6 +71,16 @@ task's text and this section disagree, this section and the code are right.
   no gaps, no duplicates, no damage inside the run, no board drops, and the board's count
   equal to the records logged, as well as the duration and rate checks.
 - **Ports are opened by registry, not by USB ids alone** (see Global Constraints).
+- **A board is identified by asking it** (added 2026-12-20, owner's instruction). The
+  inventory records that all three of the owner's ESP32 devkits report USB serial `0001`,
+  so a USB serial number cannot tell boards apart. The registry is keyed by MAC, several
+  boards may share a USB identity, `find_boards` and `port_of_board` name a board by the
+  MAC in its HELLO, and `board hello`, `board cmd` and `soak` take `--board <name>` in
+  place of `--port`. A registry-matched port whose HELLO carries an unregistered MAC is
+  closed after that one `hello`; a group of ports that outnumbers the registered boards
+  sharing its USB identity is not opened unless named. `open_board` asks again on the
+  link it returns, so nothing but `hello` is sent until the registered MAC has answered
+  on the link in use. Tests can neither list nor open a real port.
 - `ClockFit.resid_mad_ns` is now `envelope_mad_ns`: it says how straight the lower
   envelope is, not how accurate the mapping is.
 - **Task 8b** (added after the re-review of those corrections): `wire_lost` is an upper
@@ -913,9 +923,10 @@ CONFIG_CSI_RIG_LINK_USB_SERIAL_JTAG=y
 - [ ] **Step 5 (needs the board): genuineness check.** With the board on either USB port:
   `python -m csi_rig.board list --all`, then `esptool --port <P> chip-id` and `esptool --port <P> flash-id`.
   Record in `BOARDS.md`: MAC, chip name and revision as printed, flash size, both ports' USB ids, the date.
-  Passes if esptool names the chip ESP32-C5 and reports 8MB of flash. Give the owner the table row. The owner decides whether to order the other two.
+  Run each esptool command twice and judge only on two readings that agree: the owner's notes on the earlier ESP32 devkits record a first connect that gave a spurious crystal warning and a stub timeout, with clean re-reads after it. Record any such first-read oddity.
+  Passes if esptool names the chip ESP32-C5 and reports 8MB of flash, both times. Give the owner the table row. The owner decides whether to order the other two.
 
-- [ ] **Step 6: Add the bridge port's USB ids to `KNOWN_USB_IDS`**, correct the Espressif entry if the real board differs, and rerun `python -m pytest tests/test_csi_serial_link.py -q`. Note in `BOARDS.md` whether each port reports a USB serial number. Registering the board (`python -m csi_rig.board register --port <P> --name rx_a`) needs its HELLO, so it is done at the end of Task 10; until then every command names the port with `--port`.
+- [ ] **Step 6: Add the bridge port's USB ids to `KNOWN_USB_IDS`**, correct the Espressif entry if the real board differs, and rerun `python -m pytest tests/test_csi_serial_link.py -q`. Note in `BOARDS.md` the USB serial number each port reports, and for each whether it is the board's own (the native port's is expected to be its MAC) or a value that other boards will share (a bridge reporting `0001` or the like). A shared serial number is allowed: boards are told apart by the MAC in their HELLO. Registering the board (`python -m csi_rig.board register --port <P> --name rx_a`) needs its HELLO, so it is done at the end of Task 10; until then every command names the port with `--port`.
 
 - [ ] **Step 7: Commit.** `git commit -m "csi_rig: firmware project and toolchain pin"`
 
@@ -1003,7 +1014,7 @@ def test_reboot_gives_a_new_boot_id(csi_port):
 - [ ] **Step 2: Run to verify failure.** `python -m pytest tests/test_csi_hil.py -q --csi-port <P>` fails with `LinkTimeout`: the board does not answer.
 - [ ] **Step 3: Implement** the firmware files, build, flash with `idf.py -C csi_rig/firmware -p <P> flash`.
 - [ ] **Step 4: Run to verify pass.** 6 passed. Without `--csi-port` they report as skipped.
-- [ ] **Step 5: Complete the board's row in `BOARDS.md`:** boots this firmware, and the chip model, revision, flash and PSRAM sizes its HELLO reports. This finishes the genuineness check. Then register the board so later commands can find it without `--port`: `python -m csi_rig.board register --port <P> --name rx_a` (a port that reports no USB serial number cannot be registered and is always named).
+- [ ] **Step 5: Complete the board's row in `BOARDS.md`:** boots this firmware, and the chip model, revision, flash and PSRAM sizes its HELLO reports. This finishes the genuineness check. Then register the board so later commands can find it without `--port`: `python -m csi_rig.board register --port <P> --name rx_a` (a port that reports no USB serial number cannot be registered and is always named). Then run `python -m csi_rig.board hello --board rx_a` and record the result: finding a board by name opens its port twice in quick succession (once to ask, once to use), which no test has exercised on a real port.
 - [ ] **Step 6: Commit.** `git commit -m "csi_rig firmware: link, framing, hello, status, commands"`
 
 ### Task 11: Firmware settings
