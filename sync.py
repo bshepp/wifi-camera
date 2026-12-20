@@ -53,7 +53,7 @@ class AlignmentResult:
     offset_samples: int  # Positive = stream2 leads stream1
     offset_seconds: float
     correlation_peak: float
-    confidence: float  # 0-1, based on peak sharpness
+    confidence: float  # 0-1: 0 = peak no better than noise, 1 = at least twice the noise peak
     method: str  # 'cross_correlation', 'timestamp', etc.
 
 
@@ -182,20 +182,31 @@ def estimate_offset_correlation(sig1: np.ndarray, sig2: np.ndarray,
     # Normalize peak value
     peak_normalized = peak_val / (len(env1) * np.std(env1) * np.std(env2) + 1e-10)
     
-    # Confidence based on peak sharpness
-    # Compare peak to nearby values
-    margin = min(100, len(search_region) // 10)
-    if peak_idx_in_search > margin and peak_idx_in_search < len(search_region) - margin:
-        nearby = np.concatenate([
-            search_region[peak_idx_in_search - margin:peak_idx_in_search - 10],
-            search_region[peak_idx_in_search + 10:peak_idx_in_search + margin]
-        ])
-        nearby_mean = np.mean(nearby)
-        confidence = min(1.0, (peak_val - nearby_mean) / (peak_val + 1e-10))
+    # Confidence: how far the peak stands above the largest value that noise
+    # alone would produce among the lags searched. 0 means "no better than
+    # noise" (within 25% of that level, which noise reaches now and then),
+    # 1 means at least twice that level.
+    #
+    # The previous measure compared the peak with the mean of its neighbours.
+    # For two streams with nothing in common that mean is ~0, so it returned
+    # ~1.0 for pure noise and reported a random lag as a perfect alignment.
+    #
+    # A lag of k only overlaps n-|k| samples, so its noise is smaller by
+    # sqrt(n-|k|). Dividing that out puts every lag on the same scale before
+    # the noise level is estimated.
+    lags = np.arange(search_start, search_end) - center
+    overlap = np.maximum(len(env1) - np.abs(lags), 1)
+    scaled = search_region / np.sqrt(overlap)
+    centre_level = np.median(scaled)
+    spread = 1.4826 * np.median(np.abs(scaled - centre_level))
+    if spread > 0 and len(search_region) > 1:
+        z = (scaled[peak_idx_in_search] - centre_level) / spread
+        z_noise = np.sqrt(2 * np.log(len(search_region)))
+        confidence = float(np.clip((z / z_noise - 1.25) / 0.75, 0.0, 1.0))
     else:
-        confidence = 0.5
-    
-    return int(offset), float(peak_normalized), float(max(0, confidence))
+        confidence = 0.0
+
+    return int(offset), float(peak_normalized), confidence
 
 
 def measure_clock_drift(filepath1: Path, filepath2: Path,
@@ -231,30 +242,39 @@ def measure_clock_drift(filepath1: Path, filepath2: Path,
     positions = np.linspace(0, usable_samples - chunk_samples, num_chunks, dtype=int)
     
     offsets = []
+    chunk_conf = []
     for pos in positions:
         chunk1 = load_iq_chunk(filepath1, pos, chunk_samples, signed1)
         chunk2 = load_iq_chunk(filepath2, pos, chunk_samples, signed2)
-        
-        offset, _, _ = estimate_offset_correlation(chunk1, chunk2, max_lag_samples=20000)
+
+        offset, _, conf = estimate_offset_correlation(chunk1, chunk2, max_lag_samples=20000)
         offsets.append(offset)
-    
+        chunk_conf.append(conf)
+
     offsets = np.array(offsets)
     times = positions / sample_rate
-    
+
+    # Only chunks where the two streams really share a signal carry a
+    # meaningful offset. With fewer than three of those there is nothing to
+    # fit: the number below is still returned, but with confidence 0.
+    usable = np.array(chunk_conf) > 0
+    enough = int(usable.sum()) >= 3
+    fit_t, fit_o = (times[usable], offsets[usable]) if enough else (times, offsets)
+
     # Linear regression to find drift rate
     # offset = offset_0 + drift_rate * time
-    A = np.vstack([times, np.ones(len(times))]).T
-    drift_rate, offset_0 = np.linalg.lstsq(A, offsets, rcond=None)[0]
-    
+    A = np.vstack([fit_t, np.ones(len(fit_t))]).T
+    drift_rate, offset_0 = np.linalg.lstsq(A, fit_o, rcond=None)[0]
+
     # Calculate ppm
     drift_ppm = drift_rate / sample_rate * 1e6
-    
+
     # Confidence based on fit quality
-    predicted = offset_0 + drift_rate * times
-    residuals = offsets - predicted
-    r_squared = 1 - np.sum(residuals**2) / np.sum((offsets - np.mean(offsets))**2)
-    confidence = max(0, r_squared)
-    
+    residuals = fit_o - (offset_0 + drift_rate * fit_t)
+    total = np.sum((fit_o - np.mean(fit_o))**2)
+    r_squared = 1 - np.sum(residuals**2) / total if total > 0 else 1.0
+    confidence = max(0, r_squared) if enough else 0.0
+
     duration = times[-1] - times[0]
     
     return DriftResult(
@@ -475,7 +495,24 @@ class SessionSync:
                         "Consider reducing HackRF sample rate to 10 MSPS to avoid USB bandwidth issues"
                     )
         
+        for align in alignments:
+            if align.confidence < 0.2:
+                warnings.append(
+                    f"No shared signal found between {align.stream1_name} and "
+                    f"{align.stream2_name}: the correlation offset is not meaningful"
+                )
+                recommendations.append(
+                    "Correlation alignment needs a signal both receivers hear with some "
+                    "bandwidth (not a bare tone); until then rely on first_data_time"
+                )
+
         for drift in drifts:
+            if drift.confidence < 0.2:
+                warnings.append(
+                    f"Clock drift between {drift.stream1_name} and {drift.stream2_name} "
+                    f"could not be measured (reported value is not reliable)"
+                )
+                continue
             if abs(drift.drift_ppm) > 20:
                 warnings.append(
                     f"High clock drift ({drift.drift_ppm:.1f} ppm) between "
@@ -501,7 +538,7 @@ class SessionSync:
             drift_measurements=drifts,
             sample_loss=sample_loss,
             warnings=warnings,
-            recommendations=recommendations
+            recommendations=list(dict.fromkeys(recommendations))  # drop repeats, keep order
         )
 
 

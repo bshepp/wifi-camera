@@ -337,7 +337,7 @@ cd radar_test_915mhz
 ./capture_bistatic_915.py --duration 300  # 5-minute capture
 ```
 
-**Validation:** Successfully tested with 5-minute capture showing perfect synchronization (1.00 correlation confidence, <0.1% sample loss). See `radar_test_915mhz/README.md` for complete documentation.
+**Validation:** A 5-minute capture ran cleanly (<0.1% sample loss), but analysis in December 2026 found the beacon far too weak to show a person, and the earlier "perfect synchronization" figure was a false positive from `sync.py` (now fixed). See `radar_test_915mhz/README.md` for the details and next steps.
 
 **Purpose:** Proof-of-concept for passive radar processing pipeline before obtaining 2.4 GHz downconverters for WiFi passive radar.
 

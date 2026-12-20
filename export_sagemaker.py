@@ -49,10 +49,13 @@ def load_iq_file(filepath: Path, device: str) -> Optional[np.ndarray]:
     if not filepath.exists():
         return None
         
-    raw = np.fromfile(filepath, dtype=np.uint8 if 'rtl' in device else np.int8)
-    
+    # Device keys here are 'hackrf', 'left' and 'right'. Only the HackRF is
+    # signed; reading an RTL-SDR file as int8 wraps every value above 127.
+    is_hackrf = 'hackrf' in device
+    raw = np.fromfile(filepath, dtype=np.int8 if is_hackrf else np.uint8)
+
     # Convert to complex
-    if 'hackrf' in device:
+    if is_hackrf:
         # Signed int8
         i = raw[0::2].astype(np.float32) / 128.0
         q = raw[1::2].astype(np.float32) / 128.0
@@ -70,6 +73,43 @@ def load_frame(filepath: Path) -> Optional[np.ndarray]:
         return None
     img = Image.open(filepath)
     return np.array(img, dtype=np.uint8)
+
+
+def split_groups(groups: List[Dict], train_ratio: float = 0.8, max_samples: int = 0,
+                 seed: Optional[int] = None, split: str = 'time',
+                 gap_s: float = 2.0) -> tuple:
+    """Divide aligned groups into (train, validation).
+
+    split='time' (default): train is the earlier part of the capture and
+    validation is the block of time after it, with every training sample
+    within gap_s of the boundary dropped. Frames a fraction of a second apart
+    are nearly identical, so a random split puts near-copies of validation
+    frames into training and makes validation scores meaningless.
+
+    split='random': the previous behaviour, a seeded shuffle. max_samples is
+    applied after the shuffle so the subset is random.
+    """
+    if split == 'random':
+        groups = list(groups)
+        random.Random(0 if seed is None else seed).shuffle(groups)
+        if max_samples > 0:
+            groups = groups[:max_samples]
+        split_idx = int(len(groups) * train_ratio)
+        return groups[:split_idx], groups[split_idx:]
+    if split != 'time':
+        raise ValueError(f"split must be 'time' or 'random', got {split!r}")
+
+    groups = sorted(groups, key=lambda g: g["timestamp"])
+    if 0 < max_samples < len(groups):
+        # Thin evenly so both blocks still cover their share of the capture
+        keep = np.linspace(0, len(groups) - 1, max_samples).round().astype(int)
+        groups = [groups[i] for i in keep]
+    split_idx = int(len(groups) * train_ratio)
+    train, val = groups[:split_idx], groups[split_idx:]
+    if val and gap_s > 0:
+        boundary = val[0]["timestamp"]
+        train = [g for g in train if g["timestamp"] <= boundary - gap_s]
+    return train, val
 
 
 class SageMakerExporter:
@@ -126,12 +166,12 @@ class SageMakerExporter:
     def export_samples(self, train_ratio: float = 0.8,
                        max_samples: int = 0,
                        min_devices: int = 2,
-                       seed: Optional[int] = None) -> Dict:
+                       seed: Optional[int] = None,
+                       split: str = 'time',
+                       gap_s: float = 2.0) -> Dict:
         """Export individual samples with train/val split.
 
-        Shuffling is seeded (default 0) so runs are reproducible. The
-        max_samples cap is applied *after* the shuffle so the chosen
-        subset is random rather than just the first N groups in JSON order.
+        See split_groups() for the two split modes. Both are deterministic.
         """
 
         aligned_groups = self.correlation.get("aligned_groups", [])
@@ -143,18 +183,9 @@ class SageMakerExporter:
             print("No aligned groups to export!")
             return {}
 
-        # Seeded shuffle for reproducibility
-        rng = random.Random(0 if seed is None else seed)
-        rng.shuffle(groups)
+        train_groups, val_groups = split_groups(
+            groups, train_ratio, max_samples, seed, split, gap_s)
 
-        # Apply max_samples *after* shuffling so the subset is random
-        if max_samples > 0:
-            groups = groups[:max_samples]
-
-        split_idx = int(len(groups) * train_ratio)
-        train_groups = groups[:split_idx]
-        val_groups = groups[split_idx:]
-        
         # Create output directories
         train_dir = self.output_dir / "train"
         val_dir = self.output_dir / "validation"
@@ -218,6 +249,8 @@ class SageMakerExporter:
             "train_samples": stats["train_samples"],
             "validation_samples": stats["val_samples"],
             "train_ratio": train_ratio,
+            "split": split,
+            "split_gap_s": gap_s if split == 'time' else None,
             "min_devices": min_devices,
             "sample_format": {
                 "frame": "frame.npy - uint8 (H, W, 3)",
@@ -312,8 +345,14 @@ def main():
                         help='Maximum samples to export (0 = all)')
     parser.add_argument('--min-devices', type=int, default=2,
                         help='Minimum devices per sample (default: 2)')
+    parser.add_argument('--split', choices=['time', 'random'], default='time',
+                        help="'time' (default): validation is the last block of the capture. "
+                             "'random': shuffled split; leaks near-identical frames into training")
+    parser.add_argument('--gap', type=float, default=2.0,
+                        help='With --split time: seconds of training data dropped '
+                             'before the validation block (default: 2.0)')
     parser.add_argument('--seed', type=int, default=0,
-                        help='Random seed for train/val shuffle (default: 0)')
+                        help='Random seed, used only with --split random (default: 0)')
 
     args = parser.parse_args()
     
@@ -335,7 +374,9 @@ def main():
         train_ratio=args.train_ratio,
         max_samples=args.max_samples,
         min_devices=args.min_devices,
-        seed=args.seed
+        seed=args.seed,
+        split=args.split,
+        gap_s=args.gap
     )
     
     if not stats:

@@ -282,15 +282,21 @@ Streams:
   ✓ rtlsdr_right: 723,255,296 samples - loss: -0.06%
   ✓ webcam: 9,000 frames @ 29.8 fps
 
-Cross-correlation:
+Cross-correlation (retracted, see below):
   Offset: +40,120 samples (+16.72 ms)
-  Confidence: 1.00 (perfect!)
+  Confidence: 1.00
   Clock drift: 0.76 ppm
 ```
 
-**Status:** Successfully validated. Ready for passive radar processing development before implementing 2.4 GHz downconverters for WiFi operation.
+The cross-correlation offset and drift above were a false positive: the old
+`sync.py` confidence scored ~1.0 on unrelated noise. With the corrected
+measure this capture gives confidence 0.00 for both (no shared wideband signal
+to correlate on). Sample counts and loss are unaffected. Treat any
+pre-December-2026 "confidence" figure from `sync.py` as unverified.
 
-**Documentation:** See `radar_test_915mhz/README.md` for complete usage guide.
+**Status:** Capture works (sample counts, timing files, frames). The radar signal does not yet: `radar_test_915mhz/doppler_915.py` (December 2026) found the beacon arriving at only 25–40 dB-Hz in the 5-minute test, far too weak to show a person, and no motion was detected with the rig standing still. Fix the beacon level and re-capture before further processing work. A CW beacon gives Doppler only, never range.
+
+**Documentation:** See `radar_test_915mhz/README.md` for complete usage guide and the analysis result.
 
 ## System Context
 

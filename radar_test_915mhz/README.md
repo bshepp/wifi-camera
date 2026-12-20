@@ -196,12 +196,61 @@ iq_data.tofile('beacon_900mhz_cw.iq')
 
 **Sustained rate:** ~12 MB/s (manageable on modern systems)
 
+## Doppler / Motion Analysis
+
+```bash
+cd /home/tempest/Projects/wifi-camera
+python radar_test_915mhz/doppler_915.py radar_test_915mhz/data/YYYYMMDD_HHMMSS
+
+# Compare RF with video only while the rig is standing still
+python radar_test_915mhz/doppler_915.py radar_test_915mhz/data/YYYYMMDD_HHMMSS --start 205 --end 300
+```
+
+The beacon is an unmodulated tone, so it has no bandwidth and **cannot measure
+range**; `process.py` range-Doppler maps do not apply to these captures. What
+the tone can show is movement: an echo off a moving body beats against the
+direct signal and makes the received tone flutter at the Doppler rate (about
+3 Hz per 1 m/s of path change). `doppler_915.py` tracks the tone, measures that
+flutter on each RTL-SDR, and compares it with motion in the webcam frames.
+Outputs go to `<session>/doppler/` (or `--output`): `doppler.png`,
+`doppler_summary.json`, `timeseries.npz`.
+
+It also reports the beacon's strength and warns when it is too weak. Run it on
+a short capture before a long one.
+
+### Result on session 20251204_211702 (analysed December 2026)
+
+- **The beacon barely reaches the receivers:** C/N0 about 40 dB-Hz on the right
+  RTL-SDR and 25 dB-Hz on the left, with the raw samples at noise level
+  (std 3 of 127 counts). A transmitter 38 cm away should dominate the
+  recording. The 30-second test from the day before shows the same levels.
+  Cause not yet identified: check that `hackrf_transfer` is really
+  transmitting and that every antenna is connected.
+- **No person was detected.** With the rig standing still (205-300 s) and a
+  person walking 2-4 m in front of it, RF flutter was the same whether or not
+  the picture was moving (right channel 3.5% in both cases; correlation with
+  video r = +0.08, inside the chance range). At this beacon strength, noise
+  hides any echo more than about 25 dB below the direct signal; a person at
+  that distance is expected around 40 dB below.
+- The receivers do react strongly while the rig itself is being carried
+  (120-198 s), which is the antennas moving, not sensing.
+
+- **The "perfect sync" result further down was a false positive.** The offset
+  `sync.py` reported (+40,120 samples, confidence 1.00) comes out different in
+  every part of the file, and the old confidence measure scored ~1.0 on
+  unrelated noise. The two receivers share no signal with enough bandwidth to
+  correlate on, so their alignment here rests on `first_data_time` only (tens
+  of ms). `sync.py` now reports confidence 0.00 and says so. Sample counts and
+  loss figures are unaffected.
+
 ## Next Steps
 
-1. **Validate** with `sanity_check.py` - Check signal quality
-2. **Analyze** with `sync.py` - Measure cross-correlation alignment
-3. **Process** with `process.py` - Generate range-Doppler maps
-4. **External beacon** - Free HackRF for reference channel (proper passive radar)
+1. **Fix the beacon level** - `doppler_915.py` should report well above 70 dB-Hz
+2. **Re-capture with the rig standing still** and a person walking in view
+3. **Validate** with `sanity_check.py` and `sync.py`
+4. **Analyze** with `doppler_915.py` - Doppler/motion vs. video
+5. **Modulated beacon** (noise or chirp) - needed before range can be measured
+6. **External beacon** - Free HackRF for reference channel (proper passive radar)
 
 ## Validation Results
 
@@ -218,26 +267,28 @@ Streams:
   ✓ webcam:       9,000 frames @ 29.8 fps
 ```
 
-**Synchronization Analysis:**
+**Synchronization Analysis (as reported in December 2025; since retracted):**
 ```
 Alignment (cross-correlation):
   rtlsdr_left vs rtlsdr_right:
     Offset: +40,120 samples (+16.72 ms)
-    Confidence: 1.00 (perfect correlation!)
+    Confidence: 1.00
 
 Clock Drift:
   rtlsdr_left vs rtlsdr_right:
     Drift: +0.76 ppm (+1.8 samples/s)
 ```
+These two figures are noise, not measurements: see "Result on session
+20251204_211702" above. With the corrected `sync.py` the same capture gives
+alignment confidence 0.00 and drift confidence 0.00.
 
 **Assessment:**
 - ✓ Excellent sample retention (<0.1% loss on both channels)
-- ✓ Perfect cross-correlation confidence (1.00)
-- ✓ Minimal clock drift (0.76 ppm)
+- ✗ Cross-correlation alignment and clock drift: not measurable in this capture
 - ✓ Stable 30 fps video capture
 - ✓ Complete timing metadata generated
 
-**Conclusion:** The synchronized capture system is working perfectly. Data is ready for passive radar processing.
+**Conclusion:** Synchronized capture works. The beacon in this capture turned out to be too weak for radar processing; see "Doppler / Motion Analysis" above.
 
 **Test Date:** December 4, 2025
 

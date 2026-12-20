@@ -114,6 +114,35 @@ def test_estimate_offset_correlation_finds_known_shift():
     assert abs(offset_rev + shift) <= 1, f"got {offset_rev}, expected ~{-shift}"
 
 
+def test_offset_confidence_is_zero_for_unrelated_streams():
+    """Two streams with nothing in common must not be reported as aligned.
+
+    The old "peak sharpness" confidence returned ~1.0 here, which is how the
+    915 MHz test capture came to be recorded as perfectly synchronized.
+    """
+    n = 50_000
+    for seed in range(20):
+        rng = np.random.default_rng(seed)
+        a = (rng.standard_normal(n) + 1j * rng.standard_normal(n)).astype(np.complex64)
+        b = (rng.standard_normal(n) + 1j * rng.standard_normal(n)).astype(np.complex64)
+        _offset, _peak, conf = estimate_offset_correlation(a, b)
+        assert conf == 0.0, f"seed {seed}: unrelated noise scored confidence {conf:.2f}"
+
+
+def test_offset_confidence_is_high_for_a_shared_signal():
+    rng = np.random.default_rng(1)
+    n, shift = 50_000, 400
+    shared = rng.standard_normal(n + shift) + 1j * rng.standard_normal(n + shift)
+    own1 = rng.standard_normal(n) + 1j * rng.standard_normal(n)
+    own2 = rng.standard_normal(n) + 1j * rng.standard_normal(n)
+    # Each receiver hears the shared signal at equal strength to its own noise
+    sig1 = (shared[:n] + own1).astype(np.complex64)
+    sig2 = (shared[shift:shift + n] + own2).astype(np.complex64)
+    offset, _peak, conf = estimate_offset_correlation(sig1, sig2)
+    assert abs(offset - shift) <= 1
+    assert conf > 0.8, f"shared signal scored only {conf:.2f}"
+
+
 # ---------------------------------------------------------------------------
 # Loader tests — exercise the byte-level normalization the data depends on
 # ---------------------------------------------------------------------------
