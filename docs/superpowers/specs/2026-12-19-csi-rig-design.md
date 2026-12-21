@@ -1,7 +1,10 @@
 # CSI rig: purpose-built WiFi sensing instrument
 
-Design, 2026-12-19. Status: approved by the owner on 2026-12-19. Nothing is
-built yet.
+Design, 2026-12-19. Status: approved by the owner on 2026-12-19. Step 0 of
+section 9 (the host software, tested against a simulated board) was built on
+2026-12-19 and 20. No board has been connected yet. Amended since approval, in
+dated notes: section 5 (consent to video, people in a recording), section 7.3
+(finding boards) and section 7.6 (labels).
 
 ## 1. Intent
 
@@ -510,8 +513,8 @@ Hardware arrives in two steps, and the order follows it.
 
 **Genuineness check, the first task of step 1.** The owner buys the other two
 boards only if the first is genuine. The check: `esptool` identifies the chip
-as an ESP32-C5 with 8 MB of flash, the chip revision and MAC are read and
-reported, and the board boots this firmware. Radio performance is not part of
+as an ESP32-C5 with 8 MB of flash on two readings that agree, the chip
+revision and MAC are read and reported, and the board boots this firmware. Radio performance is not part of
 it. The owner decides on the order from that report.
 
 Stage A gates. Thresholds marked * are first estimates, to be revised once and

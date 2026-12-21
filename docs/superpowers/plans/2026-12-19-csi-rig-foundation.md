@@ -1,6 +1,6 @@
 # CSI Rig Foundation (steps 0 and 1) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Build the record format, decoder, loss accounting and clock fit for the CSI rig and prove them against a simulated receiver, then bring up one ESP32-C5 far enough to pass a bit-exact ten-minute serial soak.
 
@@ -237,7 +237,7 @@ Hello, Status, CsiRecord, PatternRecord, Ack, Cmd, LogLine
 # Hello.mac and CsiRecord.src_id are bytes. Hello.build and Hello.idf_version are str, NUL padding stripped.
 ```
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_crc_known_answer():
@@ -305,9 +305,9 @@ def test_offsets_and_accounting_invariant():
     assert sum(x.end - x.offset for x in out) + r.stats.bytes_skipped == len(stream)
 ```
 
-- [ ] **Step 2: Run to verify failure.** `python -m pytest tests/test_csi_protocol.py -q` fails with `ModuleNotFoundError: csi_rig`.
+- [x] **Step 2: Run to verify failure.** `python -m pytest tests/test_csi_protocol.py -q` fails with `ModuleNotFoundError: csi_rig`.
 
-- [ ] **Step 3: Implement `csi_rig/protocol.py`.** `crc32` is `zlib.crc32`. The reader's rules, which the signatures do not fix:
+- [x] **Step 3: Implement `csi_rig/protocol.py`.** `crc32` is `zlib.crc32`. The reader's rules, which the signatures do not fix:
 
   1. Search for `SYNC` from the current position. Every byte passed over adds one to `bytes_skipped`.
   2. With six header bytes in hand, read version and length. If version is not 1 or length exceeds `MAX_PAYLOAD`, skip one byte and go to 1.
@@ -316,9 +316,9 @@ def test_offsets_and_accounting_invariant():
   5. A rejection never discards more than one byte, so a real record that begins inside a rejected candidate is still found.
   6. `finish()` skips one byte past a candidate that cannot complete, without counting a CRC failure, and repeats until nothing is held.
 
-- [ ] **Step 4: Run to verify pass.** `python -m pytest tests/test_csi_protocol.py -q` reports 12 passed.
+- [x] **Step 4: Run to verify pass.** `python -m pytest tests/test_csi_protocol.py -q` reports 12 passed.
 
-- [ ] **Step 5: Commit.** `git add csi_rig tests/test_csi_protocol.py && git commit -m "csi_rig: wire protocol and frame reader"`
+- [x] **Step 5: Commit.** `git add csi_rig tests/test_csi_protocol.py && git commit -m "csi_rig: wire protocol and frame reader"`
 
 ### Task 2: Test pattern and simulated receiver
 
@@ -386,7 +386,7 @@ Simulator rules, all deterministic from `seed`:
 9. `truncate_tail_bytes` removes that many bytes from the end; `truth` excludes any record left incomplete.
 10. Reads are one chunk per 10 ms of host time, stamped with the latest arrival in the chunk.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_pattern_known_answers():
@@ -420,10 +420,10 @@ def test_pattern_kind_emits_pattern_records():
     assert len(recs) == 800 and all(x.end - x.offset == 556 for x in recs)
 ```
 
-- [ ] **Step 2: Run to verify failure.** `python -m pytest tests/test_csi_simulator.py -q` fails on import.
-- [ ] **Step 3: Implement `testpattern.py` and `simulator.py`** to the rules above.
-- [ ] **Step 4: Run to verify pass.** 5 passed.
-- [ ] **Step 5: Commit.** `git commit -m "csi_rig: test pattern and simulated receiver"`
+- [x] **Step 2: Run to verify failure.** `python -m pytest tests/test_csi_simulator.py -q` fails on import.
+- [x] **Step 3: Implement `testpattern.py` and `simulator.py`** to the rules above.
+- [x] **Step 4: Run to verify pass.** 5 passed.
+- [x] **Step 5: Commit.** `git commit -m "csi_rig: test pattern and simulated receiver"`
 
 ### Task 3: Raw log
 
@@ -445,7 +445,7 @@ def arrival_of(index: np.ndarray, byte_pos: np.ndarray) -> np.ndarray   # index 
 
 `write` appends the data, flushes the raw file, then appends and flushes one index row holding the offset of the data's first byte. Empty data writes nothing. `read_raw` drops index rows that point past the end of the raw file. `arrival_of` is `np.searchsorted(index["offset"], byte_pos, side="right") - 1`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_bytes_are_verbatim(tmp_path):
@@ -481,10 +481,10 @@ def test_torn_index_is_tolerated(tmp_path):
     assert len(index) == 2
 ```
 
-- [ ] **Step 2: Run to verify failure.**
-- [ ] **Step 3: Implement `rawlog.py`.**
-- [ ] **Step 4: Run to verify pass.** 5 passed.
-- [ ] **Step 5: Commit.** `git commit -m "csi_rig: verbatim raw log with read-time index"`
+- [x] **Step 2: Run to verify failure.**
+- [x] **Step 3: Implement `rawlog.py`.**
+- [x] **Step 4: Run to verify pass.** 5 passed.
+- [x] **Step 5: Commit.** `git commit -m "csi_rig: verbatim raw log with read-time index"`
 
 ### Task 4: Decoder
 
@@ -520,7 +520,7 @@ def csi_complex(row: np.ndarray, csi_len: int) -> np.ndarray            # comple
 
 A record's arrival is the index row of the read that delivered its last byte. With no index, arrivals are 0. `data_ok` is `data == pattern_bytes(counter, len(data))`. The raw input is fed to the reader in 1 MB pieces. A record whose payload will not unpack counts in `frame.crc_failures` and is otherwise ignored.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_clean_stream_decodes_completely():
@@ -565,10 +565,10 @@ def test_save_load_round_trip(tmp_path):
     assert d.frame == e.frame and d.hellos == e.hellos
 ```
 
-- [ ] **Step 2: Run to verify failure.**
-- [ ] **Step 3: Implement `decode.py`.**
-- [ ] **Step 4: Run to verify pass.** 6 passed.
-- [ ] **Step 5: Commit.** `git commit -m "csi_rig: decoder from raw log to arrays"`
+- [x] **Step 2: Run to verify failure.**
+- [x] **Step 3: Implement `decode.py`.**
+- [x] **Step 4: Run to verify pass.** 6 passed.
+- [x] **Step 5: Commit.** `git commit -m "csi_rig: decoder from raw log to arrays"`
 
 ### Task 5: Loss accounting and pattern verdict (the step 0 gate)
 
@@ -600,7 +600,7 @@ Definitions:
 - `over_air = max(missing - serial_dropped - crc_failures, 0)`.
 - Pattern: `expected` is highest minus lowest counter plus one. `bad_content` counts rows with `data_ok` false. `duration_s` runs from first to last arrival. `bytes_per_s` is the PATTERN records' total size, 22 + `data_len` each, over that duration, or 0 when the duration is 0. `passed` requires `received > 0` and `missing`, `bad_content`, `crc_failures`, `serial_dropped` all zero.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 GATE = SimConfig(seed=7, duration_s=60, over_air_loss=0.02, serial_drop_runs=((2000, 37), (9000, 5)),
@@ -655,10 +655,10 @@ def test_pattern_fails_when_nothing_arrives():
 
 `stream_and_index(res)` is a test helper that returns the joined bytes and an index array built from `res.chunks`.
 
-- [ ] **Step 2: Run to verify failure.**
-- [ ] **Step 3: Implement `accounting.py`.**
-- [ ] **Step 4: Run to verify pass.** 8 passed. `test_every_injected_fault_is_recovered_exactly` passing is the spec's step 0 gate.
-- [ ] **Step 5: Commit.** `git commit -m "csi_rig: loss accounting and pattern verdict"`
+- [x] **Step 2: Run to verify failure.**
+- [x] **Step 3: Implement `accounting.py`.**
+- [x] **Step 4: Run to verify pass.** 8 passed. `test_every_injected_fault_is_recovered_exactly` passing is the spec's step 0 gate.
+- [x] **Step 5: Commit.** `git commit -m "csi_rig: loss accounting and pattern verdict"`
 
 ### Task 6: Clock fit
 
@@ -687,7 +687,7 @@ The fit, which the signature does not fix:
 4. Least-squares line of those `d` against `device_us - t0_us`. Drop points whose residual exceeds the median residual plus 3 × 1.4826 × MAD. Fit once more.
 5. `b_ns_per_us = 1000 + slope`, `a_ns` is the intercept, `resid_mad_ns` is from the second fit.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def _fit(cfg):
@@ -728,10 +728,10 @@ def test_fit_refuses_too_little_data():
 
 `test_two_receivers_agree_on_every_packet` is the spec's gate G2 in miniature: the same packets, two clocks, two fits.
 
-- [ ] **Step 2: Run to verify failure.**
-- [ ] **Step 3: Implement `clockfit.py`.**
-- [ ] **Step 4: Run to verify pass.** 7 passed.
-- [ ] **Step 5: Commit.** `git commit -m "csi_rig: device-to-host clock fit"`
+- [x] **Step 2: Run to verify failure.**
+- [x] **Step 3: Implement `clockfit.py`.**
+- [x] **Step 4: Run to verify pass.** 7 passed.
+- [x] **Step 5: Commit.** `git commit -m "csi_rig: device-to-host clock fit"`
 
 ### Task 7: Serial link
 
@@ -770,7 +770,7 @@ def find_boards(extra: Iterable[str] = (), _open=BoardLink.open) -> tuple[list[t
 - `tests/conftest.py` adds `--csi-port` (default none), a `hil` marker that skips without it, and for the hardware tests a `csi_port` fixture, a `link` fixture that opens the port, a `raw_write` fixture that writes bytes straight to that port, and `wait_for_port(port, timeout_s)`.
 - For the tests below it also provides `fake_serial`, `board_link` (a `BoardLink` on a `FakeBoard`), `silent_link` (a `BoardLink` on a `FakeSerial` that never answers), `wait_until(pred, timeout=2.0)`, and `FakeListed(device, vid, pid)`, which stands in for a pyserial port listing entry.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_candidate_ports_only_known_ids():
@@ -809,10 +809,10 @@ def test_busy_port_is_skipped():
     assert boards == [] and "COM9" in skipped[0] and "denied" in skipped[0]
 ```
 
-- [ ] **Step 2: Run to verify failure.**
-- [ ] **Step 3: Implement** `serial_link.py`, `csi_fakes.py`, `conftest.py`.
-- [ ] **Step 4: Run to verify pass.** 6 passed. Then `python -m pytest tests -q` shows every earlier test still passing.
-- [ ] **Step 5: Commit.** `git commit -m "csi_rig: serial link with port filter and raw-first reader"`
+- [x] **Step 2: Run to verify failure.**
+- [x] **Step 3: Implement** `serial_link.py`, `csi_fakes.py`, `conftest.py`.
+- [x] **Step 4: Run to verify pass.** 6 passed. Then `python -m pytest tests -q` shows every earlier test still passing.
+- [x] **Step 5: Commit.** `git commit -m "csi_rig: serial link with port filter and raw-first reader"`
 
 ### Task 8: Board and soak tools
 
@@ -847,7 +847,7 @@ Default output directory: `data/soak_<YYYYmmdd_HHMMSS>/`. `main` checks the disk
 
 Test helpers, in `tests/conftest.py`: `fake_board_factory(**faults)` returns a `link_factory` backed by a `FakeBoard`; `fake_sleep` advances the fake clock; `patch_link(monkeypatch, factory)` makes the tools' port opening use it. `soak_main` and `board_main` are the two `main` functions.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_soak_passes_on_a_clean_board(tmp_path, fake_board_factory):
@@ -878,12 +878,14 @@ def test_board_list_all_opens_nothing(capsys, monkeypatch):
     assert board_main(["list", "--all"]) == 0
 ```
 
-- [ ] **Step 2: Run to verify failure.**
-- [ ] **Step 3: Implement** `soak.py`, `board.py`, and `csi_rig/README.md` (what the package is, the commands above, a pointer to the spec and to `protocol.py` as the format's source of truth).
-- [ ] **Step 4: Run to verify pass.** 5 passed; `python -m pytest tests -q` all green.
-- [ ] **Step 5: Commit.** `git commit -m "csi_rig: board and soak tools"`
+- [x] **Step 2: Run to verify failure.**
+- [x] **Step 3: Implement** `soak.py`, `board.py`, and `csi_rig/README.md` (what the package is, the commands above, a pointer to the spec and to `protocol.py` as the format's source of truth).
+- [x] **Step 4: Run to verify pass.** 5 passed; `python -m pytest tests -q` all green.
+- [x] **Step 5: Commit.** `git commit -m "csi_rig: board and soak tools"`
 
 **Step 0 is complete here.** Report to the owner: the gate test result and the full test count.
+
+*Done 2026-12-19 and 20.* Every step 0 box above is ticked. The work was committed in one piece at the owner's request, not task by task: `afb02d7` on branch `csi-rig`, then `e84fb83` (boards identified by asking). Where a task's text above differs from the code, the "Corrections after the step 0 review" section near the top is what was built. Full suite at the end of step 0: 252 passed, 2 skipped (the two need a board).
 
 ---
 
