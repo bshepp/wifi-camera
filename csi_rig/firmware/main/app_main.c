@@ -1,5 +1,5 @@
-// CSI rig firmware. Task 10 state: the link, the framing, HELLO, STATUS and the
-// core commands. The board does not transmit anything over the air.
+// CSI rig firmware. Task 11 state: the link, the framing, HELLO, STATUS, the
+// settings and the core commands. The board does not transmit anything over the air.
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -15,6 +15,7 @@
 #include "link.h"
 #include "out.h"
 #include "proto.h"
+#include "settings.h"
 #include "status.h"
 
 // The record port carries records and nothing else. A build whose log text
@@ -35,13 +36,15 @@
 
 static const char *TAG = "csi_rig";
 
-#define REBOOT_DELAY_US 20000       // long enough for the ACK to leave the board first (it is sent within a ms or two)
-
 static int cmd_hello(const char *args, char *msg, size_t cap)
 {
     (void)args;
     if (!status_send_hello()) {
         snprintf(msg, cap, "HELLO not queued");
+        return ACK_BUSY;
+    }
+    if (!settings_send()) {
+        snprintf(msg, cap, "SETTINGS not queued");
         return ACK_BUSY;
     }
     return ACK_OK;
@@ -120,11 +123,13 @@ void app_main(void)
         cmd_init();
         selftest_failed_forever();
     }
+    settings_init();                    // registers get and set
     cmd_register("hello", cmd_hello);
     cmd_register("ping", cmd_ping);
     cmd_register("status", cmd_status);
     cmd_register("reboot", cmd_reboot);
     cmd_init();
     status_send_hello();
+    settings_send();
     ESP_LOGI(TAG, "csi_rig: up, records go on %s", LINK_NAME);
 }

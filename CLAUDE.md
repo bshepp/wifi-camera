@@ -25,13 +25,17 @@ rig:
   only): `.superpowers/sdd/2026-12-19-csi-rig-foundation/progress.md`
 
 **State:** step 0 (host software, tested against a simulated board) is done.
-Of step 1 (Tasks 9–13: toolchain, genuineness check, firmware, link soak
-test), the toolchain is installed and the empty firmware project builds in
-both link variants (Task 9 steps 1–4, 2026-12-20; see
-`csi_rig/firmware/TOOLCHAIN.md`). Everything after that waits for the first
-ESP32-C5-DevKitC-1-N8R8. Nothing in `csi_rig` has run against real hardware
-yet. Tests: `python -m pytest tests -q`; tests that need
-a board are skipped unless `--csi-port` names one.
+Step 1 (Tasks 9–13) is under way on the first board, which arrived
+2026-12-21: it passed the genuineness check (`csi_rig/BOARDS.md`), is
+registered as `rx_a`, and runs firmware that answers HELLO, STATUS and
+commands over the chip's own USB port (Task 10) and keeps its settings in
+flash (Task 11). Not done yet: the test pattern and the link soak gate
+(Task 12), CSI from a named device (Task 13). The radio has not been used. The board's second USB port
+(the UART bridge) has never been connected, so the UART link variant is
+untested. Toolchain: `csi_rig/firmware/TOOLCHAIN.md`. Tests:
+`python -m pytest tests -q`; tests that need a board are skipped unless
+`--csi-port` names one (`--csi-port COM3` on this machine, as the owner named
+it on 2026-12-21; check that it is still the board before trusting that).
 
 **Rules for all rig work:**
 

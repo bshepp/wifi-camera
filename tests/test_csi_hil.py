@@ -52,7 +52,8 @@ def test_garbled_command_is_ignored(link, raw_write):
     assert link.send_cmd("ping").status == 0
 
 
-def test_reboot_gives_a_new_boot_id(link):
+def reboot_and_wait(link):
+    """Restart the board and return once its new boot has answered a hello (fails after 10 s)."""
     first = link.hello().boot_id
     assert link.send_cmd("reboot").status == 0
     # The port stays listed across the reset, so nothing on the host side marks it: ask until the boot_id
@@ -65,6 +66,10 @@ def test_reboot_gives_a_new_boot_id(link):
         except LinkTimeout:
             pass
     pytest.fail("the boot_id did not change within 10 s of the reboot")
+
+
+def test_reboot_gives_a_new_boot_id(link):
+    reboot_and_wait(link)
 
 
 def test_status_and_hello_queue_their_record_before_the_ack(link):
@@ -93,3 +98,51 @@ def test_queue_high_water_on_an_idle_board(link):
     # STATUS and ACK records, a few at a time and none larger than the largest record: far under half the ring.
     # (Half the ring is 32,768, where a free-space reading taken from a NOSPLIT ring starts.)
     assert STATUS_RECORD <= st.queue_high_water <= 4 * MAX_RECORD < RING_BYTES // 2
+
+
+DEFAULT_SETTINGS = "role=idle;band=2g;channel=6;mode=ht20;named="
+
+
+def settings_of(link):
+    """Send get and return the text of the SETTINGS record that came before its ACK."""
+    link.take_records()
+    assert link.send_cmd("get").status == 0
+    texts = [r.payload.decode("ascii") for r in link.take_records() if r.rtype == protocol.T_SETTINGS]
+    assert texts, "no SETTINGS record followed get"
+    return texts[-1]
+
+
+def test_defaults_and_round_trip(link):
+    link.send_cmd("set role=idle band=2g channel=6 mode=ht20 named=")
+    assert settings_of(link) == DEFAULT_SETTINGS
+    assert link.send_cmd("set channel=11 mode=he20").status == 0
+    assert "channel=11;mode=he20" in settings_of(link)
+    link.send_cmd("set channel=6 mode=ht20")
+
+
+def test_bad_values_change_nothing(link):
+    before = settings_of(link)
+    for line in ("set channel=14", "set band=5g channel=52", "set mode=vht80", "set colour=blue",
+                 "set channel=1 mode=bogus", "set named=zz:zz"):
+        link.take_records()
+        assert link.send_cmd(line).status == 2
+        assert not [r for r in link.take_records() if r.rtype == protocol.T_SETTINGS]
+    assert settings_of(link) == before
+
+
+def test_five_ghz_accepts_only_non_dfs(link):
+    try:
+        for ch in (36, 40, 44, 48, 149, 153, 157, 161, 165):
+            assert link.send_cmd(f"set band=5g channel={ch}").status == 0
+    finally:
+        link.send_cmd("set band=2g channel=6")
+
+
+def test_settings_survive_a_reboot(link):
+    try:
+        assert link.send_cmd("set channel=3 named=aa:bb:cc:dd:ee:ff").status == 0
+        reboot_and_wait(link)
+        text = settings_of(link)
+        assert "channel=3" in text and "named=aa:bb:cc:dd:ee:ff" in text
+    finally:
+        link.send_cmd("set channel=6 named=")

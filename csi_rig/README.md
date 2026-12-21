@@ -109,9 +109,17 @@ boot's first logged packet lie in the gap across the reboot (unwitnessed) and ar
 
 `firmware/` is the ESP-IDF project for the boards: ESP-IDF v6.1.1, target
 `esp32c5`. `firmware/TOOLCHAIN.md` says what is installed on this machine, how
-to build both link variants, and where v6.1.1 differed from the plan. As of
-2026-12-20 the project builds and does nothing but log one line: no board has
-run it.
+to build both link variants, and where v6.1.1 differed from the plan.
+`BOARDS.md` is the record of each board.
+
+As of 2026-12-21 the firmware answers the host on a real board: HELLO at boot
+and on `hello`, a STATUS record once a second, and the commands `hello`,
+`ping`, `status`, `get`, `set` and `reboot`. Settings (role, band, channel,
+mode, up to four named devices) are checked, kept in flash across a reboot and
+reported in SETTINGS records; nothing acts on them yet. It does not touch the
+radio yet. Only the link
+on the chip's own USB port has run; the UART variant builds and is untested.
+Hardware tests: `python -m pytest tests/test_csi_hil.py -q --csi-port COM3`.
 
 ## Tests
 

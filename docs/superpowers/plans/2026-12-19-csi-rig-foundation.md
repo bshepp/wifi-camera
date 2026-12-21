@@ -94,9 +94,12 @@ task's text and this section disagree, this section and the code are right.
 that builds or flashes must honour these: each build directory has its own `sdkconfig`
 and the configuration lives only in the tracked `sdkconfig.defaults` and `sdkconfig.uart`
 (a change made in `menuconfig` does not last); the UART variant's directory is
-`csi_rig/firmware/build_uart`, written in full after `-B`; nothing but records goes on
-the record port, and `app_main.c` keeps the compile-time check that refuses a
-configuration which breaks that; the ESP-IDF environment carries esptool 5.7.0 while the
+`csi_rig/firmware/build_uart`, written in full after `-B`; the firmware puts nothing but
+records on the record port, and `app_main.c` keeps the compile-time check that refuses a
+configuration which breaks that (the chip's ROM is outside this: at every reset it prints
+about 3 kB of text on the USB Serial/JTAG port before any firmware runs, which the host's
+reader counts as skipped bytes; only an eFuse could silence it, and that is not to be
+burned without the owner's decision); the ESP-IDF environment carries esptool 5.7.0 while the
 machine's own Python has the 5.3.1 this plan names, so say which one printed a result.
 Where an API or option name in a later task is not in v6.1.1, v6.1.1 wins and the
 difference goes in `csi_rig/firmware/TOOLCHAIN.md`.
@@ -129,6 +132,9 @@ crc32    4   zlib CRC-32 of type, version, length, payload
 | 0x06 | CMD | host→board | `<H`: cmd_seq, then an ASCII command line |
 | 0x10 | CSI | board→host | `<BB8sIQbbBBBBHhhfIIQH` then `csi_len` bytes: src_class, flags, src_id, rx_timestamp_us, cb_time_us, rssi, noise_floor, channel, second, rate, bb_format, sig_len, agc_gain, fft_gain, comp_gain, tx_seq, tx_boot_id, tx_time_us, csi_len |
 | 0x20 | PATTERN | board→host | `<IQ`: counter, device_time_us, then data |
+
+
+`queue_high_water` is the most bytes of record data that have waited in the board's output ring at one time since boot (decided 2026-12-21; the format did not say). A command whose record could not be queued answers ACK status 3 (busy), never 0; protocol version 1 has no counter for a dropped control record, and a missed periodic STATUS shows as a gap in the 1 Hz cadence.
 
 Fixed payload sizes: HELLO 44, STATUS 44, CSI 56, PATTERN 12.
 
@@ -939,7 +945,9 @@ CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
   Each ends with `Project build complete`.
   *Corrected 2026-12-20, both found by running the commands as first written:* `-B` is relative to the directory the command is run from, so `-B build_uart` made the directory in the repo root; and the two builds shared the project's one `sdkconfig`, which gave the second a mix of both variants (records and console both on the USB port). Each build directory now keeps its own `sdkconfig`. Through `eim run "..."` the list needs single quotes. Both built: 175,312 and 173,888 bytes.
 
-- [ ] **Step 5 (needs the board): genuineness check.** With the board on either USB port:
+*Step 5 was run on 2026-12-21: passed. ESP32-C5 revision v1.0 and 8MB of flash on two agreeing readings, no first-read oddity, on `COM3` (the chip's own USB port, named by the owner). The full record is in `csi_rig/BOARDS.md`. The boot test the design asks for was then run with the owner's leave to overwrite the factory firmware (a copy was kept): the skeleton boots, and ESP-IDF finds 8MB of PSRAM and passes its memory test. Left open from this step: the bridge port's USB ids (it was not connected).*
+
+- [x] **Step 5 (needs the board): genuineness check.** With the board on either USB port:
   `python -m csi_rig.board list --all`, then `esptool --port <P> chip-id` and `esptool --port <P> flash-id`.
   Record in `BOARDS.md`: MAC, chip name and revision as printed, flash size, both ports' USB ids, the date.
   Run each esptool command twice and judge only on two readings that agree: the owner's notes on the earlier ESP32 devkits record a first connect that gave a spurious crystal warning and a stub timeout, with clean re-reads after it. Record any such first-read oddity.
@@ -992,7 +1000,7 @@ void cmd_init(void);            // starts the task that reads the link and dispa
 - **Boot self-test:** `proto_crc32("123456789")` must be `0xCBF43926`. On failure the board sends a level-1 LOG `selftest failed` once a second and registers no other commands.
 - In `protocol.py`, set `CHIP_ESP32C5` to the value of `CHIP_ESP32C5` in the pinned IDF's `esp_chip_info.h`. It is expected to be 23.
 
-- [ ] **Step 1: Write the failing HIL tests** (all marked `hil`)
+- [x] **Step 1: Write the failing HIL tests** (all marked `hil`)
 
 ```python
 def test_hello_identifies_a_c5(link):
@@ -1030,11 +1038,21 @@ def test_reboot_gives_a_new_boot_id(csi_port):
     assert l.hello().boot_id != first; l.close()
 ```
 
-- [ ] **Step 2: Run to verify failure.** `python -m pytest tests/test_csi_hil.py -q --csi-port <P>` fails with `LinkTimeout`: the board does not answer.
-- [ ] **Step 3: Implement** the firmware files, build, flash with `idf.py -C csi_rig/firmware -p <P> flash`.
-- [ ] **Step 4: Run to verify pass.** 6 passed. Without `--csi-port` they report as skipped.
-- [ ] **Step 5: Complete the board's row in `BOARDS.md`:** boots this firmware, and the chip model, revision, flash and PSRAM sizes its HELLO reports. This finishes the genuineness check. Then register the board so later commands can find it without `--port`: `python -m csi_rig.board register --port <P> --name rx_a` (a port that reports no USB serial number cannot be registered and is always named). Then run `python -m csi_rig.board hello --board rx_a` and record the result: finding a board by name opens its port twice in quick succession (once to ask, once to use), which no test has exercised on a real port.
+- [x] **Step 2: Run to verify failure.** `python -m pytest tests/test_csi_hil.py -q --csi-port <P>` fails with `LinkTimeout`: the board does not answer.
+- [x] **Step 3: Implement** the firmware files, build, flash with `idf.py -C csi_rig/firmware -p <P> flash`.
+- [x] **Step 4: Run to verify pass.** 6 passed. Without `--csi-port` they report as skipped.
+- [x] **Step 5: Complete the board's row in `BOARDS.md`:** boots this firmware, and the chip model, revision, flash and PSRAM sizes its HELLO reports. This finishes the genuineness check. Then register the board so later commands can find it without `--port`: `python -m csi_rig.board register --port <P> --name rx_a` (a port that reports no USB serial number cannot be registered and is always named). Then run `python -m csi_rig.board hello --board rx_a` and record the result: finding a board by name opens its port twice in quick succession (once to ask, once to use), which no test has exercised on a real port.
 - [ ] **Step 6: Commit.** `git commit -m "csi_rig firmware: link, framing, hello, status, commands"`
+
+*Steps 1 to 5 were done on 2026-12-21 against the first board on `COM3`; step 6 waits for the owner's word. What the work found, beyond the text above:*
+
+- *Eight hardware tests, not six: the review added one for `queue_high_water` and one that a STATUS or HELLO record is already there when its ACK arrives.*
+- *`test_reboot_gives_a_new_boot_id` no longer uses `wait_for_port`: on this hardware the port never leaves the list across a restart, and the board takes 2.2 s to boot (1.9 s of it the PSRAM memory test). The test asks until the `boot_id` changes, limit 10 s. The firmware restarts after its queue and the driver have drained, not after a fixed delay.*
+- *`esp_efuse_mac_get_default` writes 8 bytes on the C5; HELLO takes the MAC from `esp_base_mac_addr_get`.*
+- *A host defect: `BoardLink.open` set no write timeout, so a command to a board that takes no bytes hung for ever. It now raises `LinkTimeout` after 2 s.*
+- *`hello` and `status` answer ACK status 3 (busy) if their record could not be queued.*
+- *The UART link variant builds and has never run: the bridge port is not connected.*
+- *The differences from v6.1.1 are in `csi_rig/firmware/TOOLCHAIN.md`; the board's record is in `csi_rig/BOARDS.md`.*
 
 ### Task 11: Firmware settings
 
@@ -1060,7 +1078,7 @@ void settings_on_change(settings_cb_t cb);
 
 Registers `get` and `set`. `set` takes several pairs and applies all or none. An unknown key or a bad value gives ACK status 2 with the offending pair in the message. Every accepted change is saved to NVS and followed by a SETTINGS record. A SETTINGS record also follows every HELLO.
 
-- [ ] **Step 1: Write the failing HIL tests**
+- [x] **Step 1: Write the failing HIL tests**
 
 ```python
 def test_defaults_and_round_trip(link):
@@ -1090,10 +1108,17 @@ def test_settings_survive_a_reboot(csi_port):
 
 `settings_of(link)` sends `get` and returns the text of the SETTINGS record that follows.
 
-- [ ] **Step 2: Run to verify failure.** The four tests fail with ACK status 1.
-- [ ] **Step 3: Implement**, build, flash.
-- [ ] **Step 4: Run to verify pass.** 10 passed in the HIL file.
+- [x] **Step 2: Run to verify failure.** The four tests fail with ACK status 1.
+- [x] **Step 3: Implement**, build, flash.
+- [x] **Step 4: Run to verify pass.** 10 passed in the HIL file.
 - [ ] **Step 5: Commit.** `git commit -m "csi_rig firmware: persistent settings"`
+
+*Steps 1 to 4 were done on 2026-12-21 against the first board; step 5 waits for the owner's word. What the work settled, beyond the text above:*
+
+- *Twelve hardware tests, not ten (Task 10 ended with eight). The reboot test asks until the `boot_id` changes, as in Task 10, because `wait_for_port` does not wait on this hardware.*
+- *The interface gained `void settings_copy(settings_t *out)`, which gives a whole set however long the caller takes, and `bool settings_send(void)`. `settings_get` is only for a read that finishes at once. Change callbacks run in the command task after the settings lock is released, only when a `set` really changed something, and must not call `settings_set_kv`.*
+- *Choices the text left open: the last of two equal keys in one `set` wins; `named` takes `xx:xx:xx:xx:xx:xx` in either case and prints lower case, and refuses duplicates, the all-zero address and group addresses; a `set` to the values already held is accepted and still sends a SETTINGS record; a failed save answers ACK status 3 and changes nothing.*
+- *Checked on the board: with the settings partition erased, and with it filled with random bytes, the board boots on the defaults and a later `set` is kept across a reboot.*
 
 ### Task 12: Test pattern, link capacity, and the step 1 gate
 
