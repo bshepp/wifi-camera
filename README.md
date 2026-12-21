@@ -359,4 +359,4 @@ Initial 5-minute captures successful with:
 
 ## License
 
-MIT License - See LICENSE file for details.
+Apache License 2.0 - See LICENSE file for details. Copyright 2024-2026 Brian Sheppard.
