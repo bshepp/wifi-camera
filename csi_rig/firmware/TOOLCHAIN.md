@@ -1,0 +1,120 @@
+# Toolchain
+
+The firmware is built with **ESP-IDF v6.1.1**, target `esp32c5`. The version is
+pinned: a build with any other version is a different build and has to be
+recorded here first.
+
+## What is installed on lion-o
+
+Installed 2026-12-20.
+
+| | |
+|---|---|
+| ESP-IDF | `C:\esp\v6.1.1\esp-idf`, tag `v6.1.1`, commit `051e4c4eb20346e043cdd47bc388fde75ff8af63` (a shallow clone) |
+| `idf.py --version` | `ESP-IDF v6.1.1` |
+| Tools | `C:\Espressif\tools` |
+| Downloads kept by the installer | `C:\Espressif\dist` |
+| Python environment | `C:\Espressif\tools\python\v6.1.1\venv`, made from Python 3.13.5 at `C:\Python313` |
+| Compiler | `riscv32-esp-elf` esp-15.2.0_20251204 |
+| CMake, Ninja, ccache | 4.0.3, 1.12.1, 4.12.1 (the installer's own copies; the machine's CMake 4.2.0 is not used) |
+| esptool inside the environment | 5.7.0 |
+| esptool on the machine's own Python | 5.3.1, the one the genuineness check in the plan names |
+| Disk used on C: | 8.9 GB: 0.6 GB ESP-IDF, 6.6 GB tools, 1.5 GB downloads, 0.1 GB compiler cache |
+
+**How.** Espressif's installation manager, command-line version 0.23.4, which
+their v6.1.1 get-started page gives as the method for Windows:
+
+```
+winget install --id Espressif.EIM-CLI -e
+eim install -i v6.1.1 -t esp32c5 -n true --do-not-track true
+```
+
+`eim_config.toml` beside this file is what the installer saved.
+`eim install -c eim_config.toml` repeats the installation with the same choices.
+
+**What it left on the machine besides those folders:** the winget package
+`Espressif.EIM-CLI` and its entry on the user's PATH, a desktop shortcut
+`IDF_v6.1.1_Powershell`, and its log under `%LOCALAPPDATA%\eim`. Usage
+reporting was turned off for the installation.
+
+## Building
+
+From the repo root, in a shell where the environment is active (the desktop
+shortcut, or `eim shell`):
+
+```
+idf.py -C csi_rig/firmware set-target esp32c5 build
+idf.py -C csi_rig/firmware -B csi_rig/firmware/build_uart -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.uart" build
+```
+
+Each ends with `Project build complete`. The first puts the records on the
+chip's own USB port and the log on UART0. The second puts the records on UART0
+at 3,000,000 baud and the log on the chip's USB port. Which link the rig uses
+is decided by measurement (`LINK_CAPACITY.md`, Task 12).
+
+Without opening a shell, `eim run "<command>"` runs one command in the
+environment. It hands the text to PowerShell, so the list in the second command
+needs single quotes there, or PowerShell splits it at the semicolon:
+
+```
+eim run "idf.py -C csi_rig/firmware set-target esp32c5 build"
+eim run "idf.py -C csi_rig/firmware -B csi_rig/firmware/build_uart -D SDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.uart' build"
+```
+
+First builds on 2026-12-20, on four cores at low priority: 3.5 minutes for
+each variant from nothing, 65 seconds to build the first again from an empty
+directory with the compiler cache warm. No compiler warnings. Images:
+`build/csi_rig.bin` 175,312 bytes, `build_uart/csi_rig.bin` 173,888 bytes.
+
+## Rules this project adds to a stock ESP-IDF project
+
+- **Each build directory keeps its own `sdkconfig`** (`CMakeLists.txt` sets
+  `SDKCONFIG` to `<build dir>/sdkconfig`). The configuration comes only from the
+  tracked `sdkconfig.defaults` files, so deleting a build directory loses
+  nothing. Do not run `menuconfig` and expect the change to last: put it in a
+  defaults file.
+- **The record port carries records and nothing else.** `app_main.c` refuses to
+  compile a configuration whose console, or secondary console, is on the record
+  port. Checked 2026-12-20: three wrong configurations were refused and the
+  default one compiled.
+- `-B` is relative to the directory the command is run from, not to the project.
+  From the repo root, write `-B csi_rig/firmware/build_uart`.
+
+## Where v6.1.1 differs from the plan
+
+The plan's API and option names were recalled from v5.x. v6.1.1 wins.
+
+| Plan | v6.1.1, as found | What was done |
+|---|---|---|
+| The two variants are built into two directories from one project | Both builds shared the project's one `sdkconfig`. The second build got a mix: records on the USB port **and** the console on the USB port | Each build directory keeps its own `sdkconfig`. With that the plan's two commands work as written |
+| `-B build_uart` | Resolved against the current directory, so from the repo root it made `build_uart/` in the repo root | `-B csi_rig/firmware/build_uart` |
+| `sdkconfig.defaults` as listed | With the console on UART0, v6.1.1 by default also copies the log text to the USB Serial/JTAG port ("secondary console") | `CONFIG_ESP_CONSOLE_SECONDARY_NONE=y` added |
+| Console options | Now defined in the component `esp_stdio`, not `esp_system`. The names are unchanged | Nothing |
+| `dependencies.lock` stays tracked | None is written while the project has no managed components | Track it when one appears |
+| esptool 5.3.1 | The ESP-IDF environment carries 5.7.0. The machine's own Python has 5.3.1 | The genuineness check uses 5.3.1 as planned. Flashing through `idf.py` uses 5.7.0. Record which one printed what |
+| `CHIP_ESP32C5` expected to be 23 | 23, in `components/esp_hw_support/include/esp_chip_info.h` | For Task 10 |
+
+All seven options the configuration relies on were checked in the generated
+`sdkconfig.h` of both builds: target `esp32c5`, flash size 8MB, `SPIRAM` (quad
+mode, 40 MHz), `ESP_WIFI_CSI_ENABLED`, `FREERTOS_HZ` 1000, the link choice, and
+the console choice.
+
+PSRAM is set up at boot and `SPIRAM_IGNORE_NOTFOUND` is off. In v6.1.1
+(`components/esp_system/port/cpu_start.c`) that means a board whose PSRAM does
+not answer logs `Failed to init external RAM!` and aborts. So "the board boots
+this firmware" in the genuineness check is also a check that the PSRAM is
+there. Not yet seen on a board.
+
+## Oddities seen during installation
+
+- The installer reported success, but one of its optional steps failed inside
+  it: copying Espressif's component registry to `C:\Espressif\tools\components`
+  stopped at the first archive with a Windows "file is being used by another
+  process" error. That copy is only for building without a network, and this
+  project uses no registry components, so it was left as it is. If a managed
+  component is ever added and will not download, start here.
+- The installer warned that the machine's CMake is 4.2.0 where it expects
+  4.0.3. It installed and uses its own 4.0.3.
+- Every build prints five CMake warnings about `wpa_supplicant` using private
+  include directories of `esp_wifi`, and notes about Bluetooth Kconfig choices.
+  They come from ESP-IDF's own components, not from this project.

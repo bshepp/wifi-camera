@@ -1,0 +1,4 @@
+# Laid over sdkconfig.defaults for the other link: records on UART0 at
+# 3,000,000 baud (through the board's bridge), logs on the chip's own USB port.
+CONFIG_CSI_RIG_LINK_UART=y
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y

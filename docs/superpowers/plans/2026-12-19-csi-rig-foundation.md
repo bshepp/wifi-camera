@@ -90,6 +90,17 @@ task's text and this section disagree, this section and the code are right.
   found limit; saved decodes carry a format version. Its brief and report are in the
   run's workspace, `.superpowers/sdd/2026-12-19-csi-rig-foundation/`.
 
+**Firmware builds** (added 2026-12-20, from Task 9 steps 1 to 4). Every later task
+that builds or flashes must honour these: each build directory has its own `sdkconfig`
+and the configuration lives only in the tracked `sdkconfig.defaults` and `sdkconfig.uart`
+(a change made in `menuconfig` does not last); the UART variant's directory is
+`csi_rig/firmware/build_uart`, written in full after `-B`; nothing but records goes on
+the record port, and `app_main.c` keeps the compile-time check that refuses a
+configuration which breaks that; the ESP-IDF environment carries esptool 5.7.0 while the
+machine's own Python has the 5.3.1 this plan names, so say which one printed a result.
+Where an API or option name in a later task is not in v6.1.1, v6.1.1 wins and the
+difference goes in `csi_rig/firmware/TOOLCHAIN.md`.
+
 What Tasks 9 to 13 must honour: `status` makes the board emit a STATUS record at once and
 then its ACK; `pattern_sent` counts generated records; HELLO carries the same `boot_id`
 for the whole boot; after the genuineness check the board is registered with
@@ -900,9 +911,11 @@ def test_board_list_all_opens_nothing(capsys, monkeypatch):
 
 This installs ESP-IDF v6.1.1 on lion-o, several GB under the installer's default location on C:. C: had 101.7 GB free on 2026-12-19.
 
-- [ ] **Step 1: Install ESP-IDF v6.1.1 for `esp32c5` only**, following `https://docs.espressif.com/projects/esp-idf/en/stable/esp32c5/get-started/index.html`. That page is the authority for the method. Verify: `idf.py --version` prints `ESP-IDF v6.1.1`. Write the install path, that version line, and the install date to `TOOLCHAIN.md`.
+*Steps 1 to 4 were done on 2026-12-20, before the board arrived. `csi_rig/firmware/TOOLCHAIN.md` records what was installed and where v6.1.1 differed from this text; the corrections are folded in below and marked.*
 
-- [ ] **Step 2: Create the project.** `sdkconfig.defaults`:
+- [x] **Step 1: Install ESP-IDF v6.1.1 for `esp32c5` only**, following `https://docs.espressif.com/projects/esp-idf/en/stable/esp32c5/get-started/index.html`. That page is the authority for the method. Verify: `idf.py --version` prints `ESP-IDF v6.1.1`. Write the install path, that version line, and the install date to `TOOLCHAIN.md`.
+
+- [x] **Step 2: Create the project.** `sdkconfig.defaults`:
 
 ```
 CONFIG_IDF_TARGET="esp32c5"
@@ -911,16 +924,20 @@ CONFIG_SPIRAM=y
 CONFIG_ESP_WIFI_CSI_ENABLED=y
 CONFIG_FREERTOS_HZ=1000
 CONFIG_CSI_RIG_LINK_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 ```
+
+*Corrected 2026-12-20:* the last line was added. Without it v6.1.1 copies the log text to the chip's USB port as a "secondary console", into the record stream. `app_main.c` also refuses to compile any configuration whose console or secondary console is on the record port. The top-level `CMakeLists.txt` sets `SDKCONFIG` to `<build dir>/sdkconfig`, so each build directory keeps its own (see step 4).
 
 `sdkconfig.uart` overrides: `CONFIG_CSI_RIG_LINK_UART=y`, `CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y`. `Kconfig.projbuild` defines the choice `CSI_RIG_LINK` with those two options: records on the chip's own USB port with logs on UART0, or records on UART0 at 3,000,000 baud with logs on the USB port. `app_main.c` logs one line and idles.
 
-- [ ] **Step 3: Add to `.gitignore`:** `csi_rig/firmware/sdkconfig`, `csi_rig/firmware/sdkconfig.old`, `csi_rig/firmware/build*/`, `csi_rig/firmware/managed_components/`. `dependencies.lock` stays tracked.
+- [x] **Step 3: Add to `.gitignore`:** `csi_rig/firmware/sdkconfig`, `csi_rig/firmware/sdkconfig.old`, `csi_rig/firmware/build*/`, `csi_rig/firmware/managed_components/`. `dependencies.lock` stays tracked. *(2026-12-20: v6.1.1 writes no `dependencies.lock` while the project has no managed components. Track it when one appears.)*
 
-- [ ] **Step 4: Build both variants.**
+- [x] **Step 4: Build both variants.** From the repo root:
   `idf.py -C csi_rig/firmware set-target esp32c5 build` and
-  `idf.py -C csi_rig/firmware -B build_uart -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.uart" build`.
+  `idf.py -C csi_rig/firmware -B csi_rig/firmware/build_uart -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.uart" build`.
   Each ends with `Project build complete`.
+  *Corrected 2026-12-20, both found by running the commands as first written:* `-B` is relative to the directory the command is run from, so `-B build_uart` made the directory in the repo root; and the two builds shared the project's one `sdkconfig`, which gave the second a mix of both variants (records and console both on the USB port). Each build directory now keeps its own `sdkconfig`. Through `eim run "..."` the list needs single quotes. Both built: 175,312 and 173,888 bytes.
 
 - [ ] **Step 5 (needs the board): genuineness check.** With the board on either USB port:
   `python -m csi_rig.board list --all`, then `esptool --port <P> chip-id` and `esptool --port <P> flash-id`.

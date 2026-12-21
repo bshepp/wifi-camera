@@ -105,6 +105,14 @@ there are witnessed gaps to hold them; `unexplained == 0` does not show that the
 `unexplained` can be non-zero with nothing wrong: drops a board makes after a reboot but before the new
 boot's first logged packet lie in the gap across the reboot (unwitnessed) and are also in `serial_dropped`.
 
+## Firmware
+
+`firmware/` is the ESP-IDF project for the boards: ESP-IDF v6.1.1, target
+`esp32c5`. `firmware/TOOLCHAIN.md` says what is installed on this machine, how
+to build both link variants, and where v6.1.1 differed from the plan. As of
+2026-12-20 the project builds and does nothing but log one line: no board has
+run it.
+
 ## Tests
 
 ```

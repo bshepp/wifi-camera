@@ -25,9 +25,12 @@ rig:
   only): `.superpowers/sdd/2026-12-19-csi-rig-foundation/progress.md`
 
 **State:** step 0 (host software, tested against a simulated board) is done.
-Step 1 (Tasks 9–13: toolchain, genuineness check, firmware, link soak test)
-waits for the first ESP32-C5-DevKitC-1-N8R8. Nothing in `csi_rig` has run
-against real hardware yet. Tests: `python -m pytest tests -q`; tests that need
+Of step 1 (Tasks 9–13: toolchain, genuineness check, firmware, link soak
+test), the toolchain is installed and the empty firmware project builds in
+both link variants (Task 9 steps 1–4, 2026-12-20; see
+`csi_rig/firmware/TOOLCHAIN.md`). Everything after that waits for the first
+ESP32-C5-DevKitC-1-N8R8. Nothing in `csi_rig` has run against real hardware
+yet. Tests: `python -m pytest tests -q`; tests that need
 a board are skipped unless `--csi-port` names one.
 
 **Rules for all rig work:**

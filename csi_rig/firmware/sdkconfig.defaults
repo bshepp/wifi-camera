@@ -1,0 +1,13 @@
+# Defaults for every build of the CSI rig firmware. Board: ESP32-C5-DevKitC-1-N8R8.
+CONFIG_IDF_TARGET="esp32c5"
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_SPIRAM=y
+CONFIG_ESP_WIFI_CSI_ENABLED=y
+CONFIG_FREERTOS_HZ=1000
+
+# Records go on the chip's own USB port, logs on UART0 (through the board's bridge).
+CONFIG_CSI_RIG_LINK_USB_SERIAL_JTAG=y
+
+# IDF's default would also copy the log text to the chip's USB port, into the
+# record stream. Nothing but records may go on the record port.
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
