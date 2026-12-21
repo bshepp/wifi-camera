@@ -4,7 +4,8 @@ Design, 2026-12-19. Status: approved by the owner on 2026-12-19. Step 0 of
 section 9 (the host software, tested against a simulated board) was built on
 2026-12-19 and 20. No board has been connected yet. Amended since approval, in
 dated notes: section 5 (consent to video, people in a recording), section 7.3
-(finding boards) and section 7.6 (labels).
+(finding boards), section 7.6 (labels) and section 12 (item 9, telling
+materials apart).
 
 ## 1. Intent
 
@@ -600,3 +601,46 @@ Not built now. Listed so that nothing in version 1 closes the door.
 7. **XM125** as independent range truth, if the owner allows 60 GHz emission.
 8. **The picture.** The original goal, attempted once Stage B shows the radio
    carries position at all.
+9. **Telling materials apart without labels.** *Added 2026-12-20 at the
+   owner's instruction. Speculation: nothing in this item is tested.* The aim:
+   without being told what anything is, find that a plaster wall, a wooden
+   desk, a wire metal shelf and the air between them are different things;
+   then place those classes in a 3D map of the room; then show the map as
+   something to look at. Polarimetric SAR has classified terrain this way,
+   without labels, for decades.
+
+   The obstacle is that a return depends on range, incidence angle and shape
+   before it depends on material. Plasterboard and dry wood reflect about 6 %
+   and 3 % of the power at normal incidence (relative permittivity near 2.7
+   and 2.0; figures recalled, not looked up for this note). That is 3 dB
+   apart, which a small tilt exceeds. So the work splits into what and where,
+   in that order:
+
+   - *What, with geometry removed.* Sender and receiver fixed about a metre
+     apart. Slabs are placed in the path in random order (nothing,
+     plasterboard, a wood board, a metal sheet, a shelf panel), each about
+     twenty times, in both bands, and again with a board turned 90° for the
+     other polarization. The estimates are clustered blind. Two things count
+     as different only if they lie further apart than the same thing measured
+     twice. This needs a sender and one receiver, so it can follow step 2. A
+     network analyser can try it sooner, below WiFi frequencies. Expected, not
+     shown: metal, mesh and air separate easily; plaster and wood separate
+     only on several features together (both bands, both polarizations,
+     transmission loss); and what separates is a structure (a thin slab over a
+     cavity, a thick lossy slab with a grain) more than a pure material.
+   - *Where.* A depth camera supplies the geometry and the radio features are
+     hung on its surfaces. Known range and incidence angle for each patch are
+     what allow a return to be corrected to a reflectivity. Radio alone would
+     need items 4 and 5 or a synthetic aperture (the owner's 3D printer gantry
+     could carry a board), and by a rough estimate would give voxels of 10 to
+     25 cm at 5 GHz.
+   - *Something to look at.* First, false colours by cluster laid over the
+     camera's picture. Then the same colours on the depth camera's point
+     cloud.
+
+   What the radio adds to a camera: painted plaster and painted wood look the
+   same to light, and the radio responds to the bulk and to what is behind it.
+   The item rests on things version 1 already has: gains logged beside every
+   estimate, a gain mode that can be frozen, and band and channel as runtime
+   settings. The owner's mineral collection is a separate project and is not
+   part of this.
