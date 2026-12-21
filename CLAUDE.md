@@ -41,6 +41,15 @@ a board are skipped unless `--csi-port` names one.
 - Privacy: no real address of an unlisted device leaves a receiver, no payload
   of a non-rig frame is stored, and camera frames stay on local disk under the
   git-ignored `data/`. Video is recorded only of people who have agreed to it.
+- People in a recording: flag it for review, never discard it automatically
+  (the owner's example: someone 200 m away on a beach is no reason to lose a
+  recording). If an identifiable person appears who was not expected, ask the
+  owner who was there; do not say who a person is, and delete nothing before
+  the owner answers. Do not open camera frames yourself: viewing a frame sends
+  it off this machine, and the owner chose review by the output of a detector
+  run locally (2026-12-20). If the numbers cannot settle a flag, name the
+  frames and ask the owner to look. The full rule is in section 5 of the
+  design.
 - The rig transmits. Never run it at the owner's workplace or at Noisebridge.
 
 ## Hardware Architecture (SDR rig)

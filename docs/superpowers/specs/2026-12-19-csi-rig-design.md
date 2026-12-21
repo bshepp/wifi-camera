@@ -122,11 +122,40 @@ These would make the work a failure even if everything runs:
   gitignored `data/`.
 - **Consent to video.** Video is recorded only of people who have agreed to
   it: the owner, and anyone else in the camera's view only with their consent.
-  The camera runs only during a session the owner starts and ends. A session
-  that caught someone who had not agreed is not kept. *Added 2026-12-20 at the
+  The camera runs only during a session the owner starts and ends. A
+  session's notes name who is expected in view. *Added 2026-12-20 at the
   owner's instruction. The owner notes that this rule, like the imaging policy
   of the other projects, has to be revisited before any camera runs
   constantly.*
+- **People in a recording: flag and review, never discard automatically.**
+  Owner, 2026-12-20: a recording is not to be thrown away because someone is
+  200 m off on a beach. A recording in which a person is detected is flagged.
+  Being flagged deletes nothing. A flagged recording is held until its review
+  is done: not used for training, not copied off the machine. The review puts
+  each person seen into one of three classes:
+  - *Expected.* Named in the session's notes as present and agreeing, normally
+    the owner. Nothing to do.
+  - *Not identifiable.* Too small, too blurred or too far for someone who
+    knows them to recognise them. The recording is kept and the fact is noted.
+    Working test, to be checked against real frames (builder's proposal): a
+    person standing under about 100 pixels tall in the frame. That is the
+    "observe" level of the video-surveillance standard EN 62676-4, 62 pixels
+    per metre of scene; its "recognise" level is 125. Someone 200 m from the
+    C920 stands about 12 pixels tall.
+  - *Identifiable and not expected.* The reviewer asks the owner who was there
+    and whether they agreed, and the owner decides what happens to the
+    recording. Nothing is deleted or released before the owner answers.
+
+  The reviewer is Claude. It can say that a person is clearly visible. It does
+  not say who a person is, which is why it asks. The owner chose on 2026-12-20
+  how it looks: at the output of a detector that runs on this machine (counts,
+  box sizes, confidences, times), never at the frames themselves, which would
+  leave the machine to be processed by the model's provider. The detector is
+  the one section 7.6 already needs for labels, and its box height is the
+  pixel test above. A detector misses people who are partly hidden or at the
+  edge of the frame and raises false alarms on pictures and screens, so the
+  flag is set generously, at a low confidence. Where the numbers cannot settle
+  a flag, the reviewer names the frames and the owner looks at them.
 - **Shared machines.** Other projects use the same computers. Offline jobs run
   at low priority with few threads, and check free RAM, GPU and disk first.
   Heavy training runs on AWS, as the project already does.
@@ -432,7 +461,8 @@ of people, a box for each, body keypoints, and confidences. The file records
 the detector's name, version and weight hash. Before any label set is trusted,
 the owner looks at a contact sheet of about 200 sampled frames with the boxes
 drawn on. Empty-room sessions are run through the detector too, to measure its
-false-alarm rate.
+false-alarm rate. The same output drives the review of people in a recording
+(section 5).
 
 Position in version 1 is position in the image: box centre and box height.
 Floor coordinates from marks on the floor can come later.
