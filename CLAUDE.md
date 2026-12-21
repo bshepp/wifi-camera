@@ -44,6 +44,11 @@ a board are skipped unless `--csi-port` names one.
 - Privacy: no real address of an unlisted device leaves a receiver, no payload
   of a non-rig frame is stored, and camera frames stay on local disk under the
   git-ignored `data/`. Video is recorded only of people who have agreed to it.
+- This repo is public on GitHub, by the owner's choice (2026-12-20). The MAC
+  and network name of the owner's access point never go into a tracked file, a
+  commit message or a pull request: an access point's MAC can be looked up to
+  a street address. Session output goes under the git-ignored `output/` and
+  `data/`. The board registry `csi_rig/boards.json` is git-ignored.
 - People in a recording: flag it for review, never discard it automatically
   (the owner's example: someone 200 m away on a beach is no reason to lose a
   recording). If an identifiable person appears who was not expected, ask the

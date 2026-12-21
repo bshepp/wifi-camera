@@ -16,7 +16,7 @@
 - **No processing in firmware.** No scaling, averaging, filtering or gain compensation before logging.
 - **No silent loss.** A record is sent whole or dropped and counted. Nothing partial goes on the wire.
 - **The board does not transmit in this plan.** No ESP-NOW send, no scan, no connect.
-- **Privacy.** Nothing about a device that is not on the named list leaves the board. Ambient logging is not implemented here.
+- **Privacy.** Nothing about a device that is not on the named list leaves the board. Ambient logging is not implemented here. The repo is public (owner's choice, 2026-12-20): the MAC and network name of the owner's access point never go into a tracked file, a commit message or a pull request, because an access point's MAC can be looked up to a street address. `csi_rig/boards.json` is git-ignored.
 - **Serial ports.** Open a port only if the owner names it, or if its USB ids and USB serial number are in the board registry (`csi_rig/boards.json`, written by `python -m csi_rig.board register`). USB ids alone are never enough: `303A:1001` is every ESP32 with native USB. `KNOWN_USB_IDS` only marks a port as a likely board to tell the owner about; it opens nothing. Never write to any other port. A busy port is skipped, not retried. A board is identified by the MAC in its HELLO, never by its USB serial number, which several boards may share: send a port nothing but `hello` until a registered MAC has answered, and open none of a group of ports that outnumbers the registered boards sharing its USB identity unless the owner names it.
 - **Shared machine.** Check free disk before writing; refuse below twice the expected size. Stop only processes this work started. Offline jobs use few threads.
 - **Out of bounds.** Do not modify `capture.py`, anything under `radar_test_915mhz/`, `F:\utility-projects\machines`, or the inventory.
@@ -1168,7 +1168,7 @@ def test_host_stall_is_counted_not_hidden(csi_port, tmp_path):
 - Consumes: Task 11 `settings_get`, `settings_on_change`; Task 10 `out_send2`, `g_counters`.
 - Produces: `void csi_init(void);` which starts and stops reception as `role` changes.
 
-Needs from the owner at run time: the MAC, band and channel of their own access point.
+Needs from the owner at run time: the MAC, band and channel of their own access point. The MAC is typed on the command line and appears only in session output under the git-ignored `output/`; in anything tracked, write `<AP MAC>`.
 
 - With `role=receiver`: WiFi in station mode, never connected, storage in RAM, power save off, band, protocol, bandwidth and channel from the settings, promiscuous mode on, then `esp_wifi_set_csi_config`, `esp_wifi_set_csi_rx_cb`, `esp_wifi_set_csi(true)`, in the order Espressif's `csi_recv` example uses for the C5.
 - CSI config: `acquire_csi_legacy`, `acquire_csi_ht20`, `acquire_csi_ht40` and `acquire_csi_su` true; `acquire_csi_force_lltf` false; `val_scale_cfg` 0; `acquire_csi_vht`, `acquire_csi_mu`, `acquire_csi_dcm`, `acquire_csi_beamformed` and `dump_ack_en` false; `acquire_csi_he_stbc_mode` 2, as in the example.
