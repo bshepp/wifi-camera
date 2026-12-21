@@ -92,7 +92,14 @@ The plan's API and option names were recalled from v5.x. v6.1.1 wins.
 | Console options | Now defined in the component `esp_stdio`, not `esp_system`. The names are unchanged | Nothing |
 | `dependencies.lock` stays tracked | None is written while the project has no managed components | Track it when one appears |
 | esptool 5.3.1 | The ESP-IDF environment carries 5.7.0. The machine's own Python has 5.3.1 | The genuineness check uses 5.3.1 as planned. Flashing through `idf.py` uses 5.7.0. Record which one printed what |
-| `CHIP_ESP32C5` expected to be 23 | 23, in `components/esp_hw_support/include/esp_chip_info.h` | For Task 10 |
+| `CHIP_ESP32C5` expected to be 23 | 23, in `components/esp_hw_support/include/esp_chip_info.h` | Set in `csi_rig/protocol.py` (Task 10) |
+| MAC "from the factory eFuse" with `esp_efuse_mac_get_default` into a 6-byte field | On the C5 it writes **8 bytes** (EUI-64, `38:44:be:ff:fe:xx:xx:3c`), overrunning a 6-byte field. The header says "6 bytes/8 bytes" depending on `SOC_IEEE802154_SUPPORTED` | `esp_base_mac_addr_get` into an 8-byte buffer, first 6 bytes kept: `38:44:be:xx:xx:3c`, the base MAC in `BOARDS.md` |
+| Flash size "from the running system" | `esp_flash_get_size` gives the size in the image header; the chip's real size is `esp_flash_get_physical_size` | HELLO uses `esp_flash_get_physical_size` |
+| `build` "from the app description" | The description has date, time and version strings; 8 bytes fit none of them | The first 8 hex characters of the ELF SHA-256 (`esp_app_get_elf_sha256`), which names the exact binary |
+| Write to the USB Serial/JTAG port may return a short count | `usb_serial_jtag_write_bytes` in v6.1.1 makes one ring-buffer send of the whole buffer: all of it or none (returns 0 on timeout) | `link_send` relies on that and stops (`configASSERT`) on any other result |
+| `uart_write_bytes` as a bounded write | It waits for ever (`portMAX_DELAY`) for room and writes in pieces | UART variant checks `uart_get_tx_buffer_free_size` first and writes only when the whole record fits |
+| (not in the plan) The first bytes on the record port are records | At every reset the chip's ROM prints about 3 kB of text on the USB Serial/JTAG port before any firmware runs (3,082 bytes measured). Firmware cannot stop it; the only switch is an eFuse, which is irreversible and is not to be burned without the owner's decision | The host's reader counts those bytes as skipped |
+| After a reboot the port goes away and comes back (the plan's `wait_for_port`) | The port stays listed across a software reset (`esp_restart`) as it did across a reset through the control lines. The board takes about 2.2 s from reset to its first record (1.9 s of it the PSRAM memory test); a command written meanwhile is kept by the chip and answered when the firmware starts | `test_reboot_gives_a_new_boot_id` waits up to 10 s for the HELLO |
 
 All seven options the configuration relies on were checked in the generated
 `sdkconfig.h` of both builds: target `esp32c5`, flash size 8MB, `SPIRAM` (quad

@@ -259,6 +259,28 @@ def test_send_cmd_times_out(silent_link):
     assert time.monotonic() - t0 < 1.0
 
 
+def test_send_cmd_to_a_board_that_takes_no_bytes_times_out(fake_serial):
+    def stuck(data):
+        raise serial.SerialTimeoutException("Write timeout")
+    fake_serial._on_write = stuck
+    link = BoardLink(fake_serial)
+    with pytest.raises(LinkTimeout):
+        link.send_cmd("ping")
+    link.close()
+
+
+def test_open_gives_the_port_a_write_timeout(monkeypatch):
+    seen = {}
+
+    def fake_open(self):
+        seen["timeout"] = self.write_timeout
+        raise serial.SerialException("stop here")
+    monkeypatch.setattr(serial.Serial, "open", fake_open)
+    with pytest.raises(serial.SerialException):
+        BoardLink.open("COM_FAKE")
+    assert seen["timeout"] is not None and seen["timeout"] > 0
+
+
 def test_every_byte_reaches_the_raw_log(tmp_path, fake_serial):
     fake_serial.inject(b"\x00\x01garbage" + encode_record(T_LOG, b"\x03hi"))
     link = BoardLink(fake_serial, raw=RawWriter(tmp_path / "rx")); wait_until(lambda: link.take_records()); link.close()

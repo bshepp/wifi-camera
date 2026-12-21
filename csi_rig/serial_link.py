@@ -42,6 +42,7 @@ from csi_rig.registry import (KnownBoard, boards_with_identity, find_by_mac, is_
 
 KNOWN_USB_IDS: set[tuple[int, int]] = {(0x303A, 0x1001)}     # Espressif USB Serial/JTAG
 READ_TIMEOUT_S = 0.05
+WRITE_TIMEOUT_S = 2.0               # a board that takes no bytes must not hang the host (see BoardLink.open)
 JOIN_TIMEOUT_S = 2.0                # how long close() waits for the reader thread
 
 
@@ -164,6 +165,7 @@ class BoardLink:
         ser = serial.Serial()
         ser.port, ser.baudrate = port, baud
         ser.dtr = ser.rts = False       # held low before opening, so opening does not reset the board
+        ser.write_timeout = WRITE_TIMEOUT_S     # without it a board that reads nothing blocks write() for ever
         ser.open()
         return cls(ser, raw)
 
@@ -225,6 +227,8 @@ class BoardLink:
             try:
                 with self._write_lock:
                     self._ser.write(encode_record(T_CMD, Cmd(seq, line).pack()))
+            except serial.SerialTimeoutException as exc:
+                raise LinkTimeout(f"the board took no bytes for {line!r} within {WRITE_TIMEOUT_S} s") from exc
             except (serial.SerialException, OSError) as exc:
                 raise LinkClosed(f"write failed: {exc}") from exc
             with self._cond:

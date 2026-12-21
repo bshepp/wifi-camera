@@ -22,10 +22,13 @@ from typing import Self
 SYNC = b"\xC5\x1D"
 PROTOCOL_VERSION = 1
 MAX_PAYLOAD = 1024
+CHIP_ESP32C5 = 23                   # CHIP_ESP32C5 in ESP-IDF v6.1.1, esp_chip_info.h
 T_HELLO, T_STATUS, T_SETTINGS, T_LOG, T_ACK, T_CMD, T_CSI, T_PATTERN = 1, 2, 3, 4, 5, 6, 0x10, 0x20
 
 HELLO_FMT = "<6sBBHBBI8s16sI"
 STATUS_FMT = "<QIIIIIIHIhI"
+# STATUS queue_high_water (the H): peak bytes of record data (headers and CRCs included) that have waited in
+# the board's out ring at one time since boot, saturating at 65535.
 CSI_FMT = "<BB8sIQbbBBBBHhhfIIQH"
 PATTERN_FMT = "<IQ"
 _ACK_FMT = "<HB"
