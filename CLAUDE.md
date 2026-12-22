@@ -6,7 +6,85 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 WiFi Camera is an experimental passive WiFi radar/imaging system that captures synchronized RF signals from multiple software-defined radios (SDRs) and correlates them with webcam video. The goal is to explore passive radar techniques using ambient 2.4 GHz WiFi signals.
 
-## Hardware Architecture
+## CSI Rig (main line since December 2026)
+
+The main line of this project is now a purpose-built WiFi CSI rig: three
+ESP32-C5 boards as a channel sounder (one sender, two receivers) with a
+Logitech C920 webcam for ground truth. Its host is the Windows machine
+`lion-o` (this checkout), not `panthro`. The SDR system described in the rest
+of this file is kept as a 915 MHz side track. Read these before working on the
+rig:
+
+- Design, approved 2026-12-19: `docs/superpowers/specs/2026-12-19-csi-rig-design.md`
+- Build plan for steps 0 and 1: `docs/superpowers/plans/2026-12-19-csi-rig-foundation.md`.
+  Its "Corrections after the step 0 review" section overrides the older task
+  text above it.
+- Host package and commands: `csi_rig/README.md`. `csi_rig/protocol.py` is the
+  source of truth for the wire format.
+- Log of the build run, with every ruling made (git-ignored, this machine
+  only): `.superpowers/sdd/2026-12-19-csi-rig-foundation/progress.md`
+
+**State:** step 0 (host software, tested against a simulated board) is done.
+Step 1 (Tasks 9–13) is under way on the first board, which arrived
+2026-12-21: it passed the genuineness check (`csi_rig/BOARDS.md`), is
+registered as `rx_a`, and runs firmware that answers HELLO, STATUS and
+commands over the chip's own USB port (Task 10), keeps its settings in flash
+(Task 11), generates the test pattern (Task 12) and, with `role=receiver`,
+listens on the radio and sends CSI records only for devices on its named list
+(Task 13, steps 1 to 4). The link gate passed on 2026-12-21; capacity and what
+happens when the host stops reading are in `csi_rig/firmware/LINK_CAPACITY.md`.
+Task 13 step 5 is done: on 2026-12-21 the board sent its first CSI records,
+from the owner's access point on 2.4 GHz (9.8 a second, one per beacon; report
+in `output/csi_rig/step1_named_csi.json` on this machine). Its 5 GHz radio is
+on a DFS channel, which the design excludes, so on 5 GHz the board has been
+shown to start but never to receive from a named device. The access point's
+addresses are kept only in the git-ignored `output/csi_rig/ap.txt`.
+The radio has only ever received; that a started, unconnected station sends
+nothing has not been checked over the air. The board's second USB port (the
+UART bridge) has never been connected, so the UART link variant is untested.
+Windows doubles its serial buffer for the board each time that buffer
+overflows, until the board is replugged (a reboot by command does not reset
+it): do not run long reader pauses without need, and expect
+`test_host_stall_is_counted_not_hidden` to skip, with instructions, once the
+buffer has grown. That test passed on its real path on 2026-12-21, straight
+after the owner restarted the board.
+Step 1 had its whole-step review on 2026-12-21; its three important findings
+(the UART variant's receive path, a record cut by `reboot`, the drop counter
+for named devices) are fixed, and the plan's last note lists what it hands to
+the step 2 plan. The board runs build `10d7ae41`.
+Toolchain: `csi_rig/firmware/TOOLCHAIN.md`. Tests:
+`python -m pytest tests -q`; tests that need a board are skipped unless
+`--csi-port` names one (`--csi-port COM3` on this machine, as the owner named
+it on 2026-12-21; check that it is still the board before trusting that).
+
+**Rules for all rig work:**
+
+- Serial ports: open a port only if the owner names it or its USB ids and
+  serial number match a board registered in `csi_rig/boards.json`. Never open
+  or write to any other port; other projects' boards share this machine. A
+  board is identified by asking it (the MAC in its HELLO), never by its USB
+  serial number, which several boards may share. Send nothing but `hello` to a
+  port until a registered MAC has answered.
+- Privacy: no real address of an unlisted device leaves a receiver, no payload
+  of a non-rig frame is stored, and camera frames stay on local disk under the
+  git-ignored `data/`. Video is recorded only of people who have agreed to it.
+- This repo is public on GitHub, by the owner's choice (2026-12-20). The MAC
+  and network name of the owner's access point never go into a tracked file, a
+  commit message or a pull request: an access point's MAC can be looked up to
+  a street address. Session output goes under the git-ignored `output/` and
+  `data/`. The board registry `csi_rig/boards.json` is git-ignored.
+- People in a recording: flag it for review, never discard it automatically
+  (the owner's example: someone 200 m away on a beach is no reason to lose a
+  recording). If an identifiable person appears who was not expected, ask the
+  owner who was there; do not say who a person is, and delete nothing before
+  the owner answers. Do not open camera frames yourself: viewing a frame sends
+  it off this machine, and the owner chose review by the output of a detector
+  run locally (2026-12-20). If the numbers cannot settle a flag, name the
+  frames and ask the owner to look. The full rule is in section 5 of the
+  design.
+- The rig transmits. Never run it at the owner's workplace or at Noisebridge.
+
+## Hardware Architecture (SDR rig)
 
 The system uses 4 synchronized devices:
 - **2x RTL-SDR dongles** (surveillance channels): Left and right positions with omnidirectional antennas, 38cm baseline

@@ -120,3 +120,15 @@ credentials.json
 .aws/
 aws-credentials*
 
+# -----------------------------------------------------------------------------
+# CSI rig firmware (ESP-IDF build output; dependencies.lock stays tracked)
+# -----------------------------------------------------------------------------
+csi_rig/firmware/sdkconfig
+csi_rig/firmware/sdkconfig.old
+csi_rig/firmware/build*/
+csi_rig/firmware/managed_components/
+
+# -----------------------------------------------------------------------------
+# CSI rig: this machine's board registry (MACs and USB serial numbers)
+# -----------------------------------------------------------------------------
+csi_rig/boards.json

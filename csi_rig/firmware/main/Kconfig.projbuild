@@ -1,0 +1,27 @@
+menu "CSI rig"
+
+    choice CSI_RIG_LINK
+        prompt "Port that carries the records"
+        default CSI_RIG_LINK_USB_SERIAL_JTAG
+        help
+            The board has two USB-C ports. One of them carries the binary
+            records and the commands; the other carries the text log. The
+            two never share a port. Which one is faster is measured with
+            the test pattern (LINK_CAPACITY.md).
+
+        config CSI_RIG_LINK_USB_SERIAL_JTAG
+            bool "The chip's own USB port; logs on UART0"
+            help
+                Records on the USB Serial/JTAG port. The console must be on
+                UART0 and the secondary console must be off.
+
+        config CSI_RIG_LINK_UART
+            bool "UART0 at 3,000,000 baud; logs on the chip's own USB port"
+            help
+                Records on UART0, through the board's USB bridge. The
+                console must be on the USB Serial/JTAG port. Build with
+                sdkconfig.uart laid over sdkconfig.defaults.
+
+    endchoice
+
+endmenu
