@@ -117,8 +117,25 @@ and on `hello`, a STATUS record once a second, and the commands `hello`,
 `ping`, `status`, `get`, `set`, `pattern start`, `pattern stop` and `reboot`.
 The test pattern is what the soak and the ramp above measure the link with. Settings (role, band, channel,
 mode, up to four named devices) are checked, kept in flash across a reboot and
-reported in SETTINGS records; nothing acts on them yet. It does not touch the
-radio yet.
+reported in SETTINGS records.
+
+Since Task 13 the radio is used, receive only. With `role=receiver` the board
+listens on the band, channel and mode of the settings (Wi-Fi station mode,
+never connected, promiscuous, storage in RAM, power save off). Every frame it
+hears adds one to `frames_heard`; a frame whose source is on the `named` list
+also adds one to `frames_accepted` and goes out as one CSI record (`src_class`
+1, `src_id` the MAC and two zero bytes, the CSI bytes as delivered). A frame
+from any other source produces nothing: no record, no log line. The board never
+connects, scans or sends. `role=idle` stops Wi-Fi. A `set` returns at once and
+the radio starts a few seconds later (a task of its own does it), so watch
+`frames_heard` rise; a stored `role=receiver` is applied at boot. If the radio
+refuses a setting, Wi-Fi is stopped and one LOG record (level 1) names the call
+and its error; after a refused start, `set role=idle` and then `set role=receiver ...` again to retry. To listen to your own access point:
+`python -m csi_rig.board cmd --port <P> "set role=receiver band=2g channel=<c> mode=ht20 named=<AP MAC>"`.
+With `mode=ht40` the secondary channel is above the primary on 2.4 GHz channels
+1 to 7 and below it on 8 to 11; on 5 GHz 36, 44, 149 and 157 pair above, and 40,
+48, 153 and 161 below (the radio decides this itself there); `ht40` on 5 GHz
+channel 165 is refused. `mode=he20` also lets the radio decode 802.11ax.
 
 Records go over the chip's own USB port (USB Serial/JTAG). Measured capacity
 834,869 bytes/s; usable ceiling, half of that, 417,434 bytes/s; the ten-minute

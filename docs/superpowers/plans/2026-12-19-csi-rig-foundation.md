@@ -1042,9 +1042,9 @@ def test_reboot_gives_a_new_boot_id(csi_port):
 - [x] **Step 3: Implement** the firmware files, build, flash with `idf.py -C csi_rig/firmware -p <P> flash`.
 - [x] **Step 4: Run to verify pass.** 6 passed. Without `--csi-port` they report as skipped.
 - [x] **Step 5: Complete the board's row in `BOARDS.md`:** boots this firmware, and the chip model, revision, flash and PSRAM sizes its HELLO reports. This finishes the genuineness check. Then register the board so later commands can find it without `--port`: `python -m csi_rig.board register --port <P> --name rx_a` (a port that reports no USB serial number cannot be registered and is always named). Then run `python -m csi_rig.board hello --board rx_a` and record the result: finding a board by name opens its port twice in quick succession (once to ask, once to use), which no test has exercised on a real port.
-- [ ] **Step 6: Commit.** `git commit -m "csi_rig firmware: link, framing, hello, status, commands"`
+- [x] **Step 6: Commit.** `git commit -m "csi_rig firmware: link, framing, hello, status, commands"`
 
-*Steps 1 to 5 were done on 2026-12-21 against the first board on `COM3`; step 6 waits for the owner's word. What the work found, beyond the text above:*
+*Steps 1 to 5 were done on 2026-12-21 against the first board on `COM3`; committed the same day as `011413d`, with Task 9's step 5. What the work found, beyond the text above:*
 
 - *Eight hardware tests, not six: the review added one for `queue_high_water` and one that a STATUS or HELLO record is already there when its ACK arrives.*
 - *`test_reboot_gives_a_new_boot_id` no longer uses `wait_for_port`: on this hardware the port never leaves the list across a restart, and the board takes 2.2 s to boot (1.9 s of it the PSRAM memory test). The test asks until the `boot_id` changes, limit 10 s. The firmware restarts after its queue and the driver have drained, not after a fixed delay.*
@@ -1111,9 +1111,9 @@ def test_settings_survive_a_reboot(csi_port):
 - [x] **Step 2: Run to verify failure.** The four tests fail with ACK status 1.
 - [x] **Step 3: Implement**, build, flash.
 - [x] **Step 4: Run to verify pass.** 10 passed in the HIL file.
-- [ ] **Step 5: Commit.** `git commit -m "csi_rig firmware: persistent settings"`
+- [x] **Step 5: Commit.** `git commit -m "csi_rig firmware: persistent settings"`
 
-*Steps 1 to 4 were done on 2026-12-21 against the first board; step 5 waits for the owner's word. What the work settled, beyond the text above:*
+*Steps 1 to 4 were done on 2026-12-21 against the first board; committed the same day as `82091ea`. What the work settled, beyond the text above:*
 
 - *Twelve hardware tests, not ten (Task 10 ended with eight). The reboot test asks until the `boot_id` changes, as in Task 10, because `wait_for_port` does not wait on this hardware.*
 - *The interface gained `void settings_copy(settings_t *out)`, which gives a whole set however long the caller takes, and `bool settings_send(void)`. `settings_get` is only for a read that finishes at once. Change callbacks run in the command task after the settings lock is released, only when a `set` really changed something, and must not call `settings_set_kv`.*
@@ -1139,7 +1139,7 @@ void pattern_stop(void);
 - The boot self-test gains the four pattern vectors from the wire format section.
 - Registers `pattern`. A second `pattern start` while running gives ACK status 3.
 
-- [ ] **Step 1: Write the failing HIL tests**
+- [x] **Step 1: Write the failing HIL tests**
 
 ```python
 def test_pattern_matches_python_on_the_wire(link):
@@ -1169,21 +1169,29 @@ def test_host_stall_is_counted_not_hidden(csi_port, tmp_path):
 
 `collect_pattern` starts the pattern, sleeps, stops it, and returns the `PatternRecord`s. `soak_with_reader_paused` captures at least one STATUS before it starts the pattern, stops the link's reader for `pause_s` in the middle of the run so the board's buffer overflows, and captures at least one STATUS after stopping the pattern. If the host's own serial buffer absorbs the pause and nothing is dropped, lengthen the pause until drops occur. The equality is the test.
 
-- [ ] **Step 2: Run to verify failure.** ACK status 1 for `pattern`.
-- [ ] **Step 3: Implement**, build, flash.
-- [ ] **Step 4: Run to verify pass.** 14 passed in the HIL file.
+- [x] **Step 2: Run to verify failure.** ACK status 1 for `pattern`.
+- [x] **Step 3: Implement**, build, flash.
+- [x] **Step 4: Run to verify pass.** 14 passed in the HIL file.
 
-- [ ] **Step 5: Measure both links.** For the default build and then the `build_uart` build, on the port that carries its records:
+- [x] **Step 5: Measure both links.** For the default build and then the `build_uart` build, on the port that carries its records:
   `python -m csi_rig.soak --port <P> --ramp --out data/ramp_<link>`.
   Write each run's step table and `capacity_bytes_per_s` to `LINK_CAPACITY.md`. Choose the link with the larger capacity; on a tie keep USB Serial/JTAG. If UART wins, move its two lines into `sdkconfig.defaults`. Record the choice and the usable ceiling, which is half the capacity, in `LINK_CAPACITY.md` and `csi_rig/README.md`.
 
-- [ ] **Step 6: Run the step 1 gate** on the chosen link:
+- [x] **Step 6: Run the step 1 gate** on the chosen link:
   `python -m csi_rig.soak --port <P> --size 534 --rate 400 --duration 600`
   That is 556-byte records at 400 per second: 222,400 bytes/s, twice the default data rate, about 135 MB on disk.
   Passes with exit code 0 and a report with `reasons` empty: `first_counter` 0; `missing`, `duplicates`, `bad_content`, `bytes_skipped` and `serial_dropped` all 0; `board_sent` equal to `received` (the board's own count of the records it generated); duration and measured rate each at least 0.99 of what was asked, so `received` is close to 240,000. The exact count cannot be pinned from host timing, which is why the board's count is the witness. `pattern_sent` must count every pattern record generated, dropped ones included.
   A failure is reported to the owner with the report and both capacity tables. Nothing is adjusted to make it pass.
 
-- [ ] **Step 7: Commit.** `git commit -m "csi_rig firmware: test pattern; link capacity measured"`
+- [x] **Step 7: Commit.** `git commit -m "csi_rig firmware: test pattern; link capacity measured"`
+
+*Steps 1 to 6 were done on 2026-12-21 against the first board; step 7 is commit `2457c4a`, made that evening on the owner's word. What the work found, beyond the text above:*
+
+- *Two faults were found and fixed on the way, both of which broke "a record is sent whole or dropped and counted". Windows' serial driver threw away the USB packets it had already acknowledged whenever it stopped reading: the project now carries a copy of the USB Serial/JTAG driver that sends at most 63 bytes a packet (`TOOLCHAIN.md`). And Task 10's `out.c` could hand the writer a record another task was still encoding, because the vendor's NOSPLIT ring does not hide an unfinished item behind a wrap-around: one producer at a time now builds a record (`TOOLCHAIN.md`).*
+- *Hardware tests: 21, not 14. `test_host_stall_is_counted_not_hidden` is not the text above. Windows doubles its receive buffer after every overflow until the board is replugged, so "lengthen the pause until drops occur" has no end on this host: the test pauses until Windows itself stops reading, at 1012 bytes x 1500/s, and skips with instructions once Windows holds more than 4 MB. `test_overload_is_counted_not_hidden` checks the same equality with the reader never paused, and `test_two_producers_never_send_an_unfinished_record` pins the second fault. The host's count of drops is the gaps plus the records generated after the last one that arrived.*
+- *Step 5: only USB Serial/JTAG was measured (834,869 bytes/s; usable ceiling 417,434). The bridge port has never been connected; at 3,000,000 baud the UART cannot exceed 300,000 bytes/s, so the choice does not wait for it. Tables in `csi_rig/firmware/LINK_CAPACITY.md`.*
+- *Step 6: passed on USB, 240,278 of 240,278 records in 600.7 s, nothing missing, dropped or damaged.*
+- *After the owner restarted the board that evening (which made Windows' buffer small again): the rebuilt stall test took its real path for the first time and passed four times out of four, and a probe session added five more stops. That makes 14 stops at 1012 bytes x 1500/s and 9 at 534 bytes x 400/s on the fixed firmware, every one with the host's count equal to the board's and no damaged byte.*
 
 ### Task 13: CSI from a named device (reported, not a gate)
 
@@ -1203,7 +1211,7 @@ Needs from the owner at run time: the MAC, band and channel of their own access 
 - The board never connects, scans or sends.
 - With `role=idle` WiFi is stopped.
 
-- [ ] **Step 1: Write the failing HIL test**
+- [x] **Step 1: Write the failing HIL test**
 
 ```python
 def test_unlisted_devices_never_leave_the_board(link):
@@ -1217,15 +1225,23 @@ def test_unlisted_devices_never_leave_the_board(link):
 
 If channel 6 is silent where the test runs, use the busiest channel instead and note which.
 
-- [ ] **Step 2: Run to verify failure.** `frames_heard` stays 0.
-- [ ] **Step 3: Implement**, build, flash.
-- [ ] **Step 4: Run to verify pass.** 15 passed in the HIL file.
+- [x] **Step 2: Run to verify failure.** `frames_heard` stays 0.
+- [x] **Step 3: Implement**, build, flash.
+- [x] **Step 4: Run to verify pass.** 15 passed in the HIL file.
 
 - [ ] **Step 5: Try the owner's access point and report.**
   `python -m csi_rig.board cmd --port <P> "set role=receiver band=<b> channel=<c> named=<AP MAC>"`, capture 60 seconds to a raw log, decode, and write `output/csi_rig/step1_named_csi.json` holding: CSI records per second, the counts of each `csi_len` and each `bb_format`, median `rssi` and `noise_floor`, and how often each flag bit was set.
   Zero records is a valid result, since 2.4 GHz beacons are probably not OFDM. If so, repeat while the owner runs traffic through the access point, and once on 5 GHz if it has that band. Report all runs.
   Set `role=idle` afterwards.
 
-- [ ] **Step 6: Commit.** `git commit -m "csi_rig firmware: CSI from named devices"`
+- [x] **Step 6: Commit.** `git commit -m "csi_rig firmware: CSI from named devices"`
+
+*Steps 1 to 4 were done on 2026-12-21 against the first board. Step 6 was committed that evening on the owner's word, ahead of step 5, which still needs the owner's access point; its report will follow in a commit of its own. What the work settled, beyond the text above:*
+
+- *Reception is started and stopped by a task of its own, woken by the settings change; `set` answers before the radio is up. The callback sends its record straight into the out queue.*
+- *Hardware tests: 27, not 15. Added: nothing but records reaches the port while the radio starts; `role=idle` stops the radio; `role=receiver` survives a reboot; every valid band and mode starts on the radio (2.4 GHz channel 6 and 5 GHz channel 36; `ht20`, `ht40`, `he20`); `ht40` on channel 165 is refused with one LOG record and the board stays up.*
+- *"Nothing but records reaches the port" excuses exactly one thing: a last record cut short by closing the port, recognised by its header (`tests/csi_logcheck.py`, with tests of its own that need no board). Without that the test failed about one run in ten on a STATUS record cut by the close.*
+- *Channel 6 here carried about 44 frames a second; 5 GHz channel 36 almost none, so 5 GHz is shown to start, not to receive.*
+- *Not shown yet: a CSI record on the wire (no named device exists before step 5), and that a started, unconnected station sends nothing (the firmware makes no connect, scan or send call; only listening over the air can show it).*
 
 **Step 1 is complete here.** Report to the owner: the genuineness row, both link capacities and the choice, the gate report, and the named-device findings. Those four results are the inputs to the step 2 plan.

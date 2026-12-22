@@ -1,5 +1,5 @@
-// CSI rig firmware. Task 12 state: the link, the framing, HELLO, STATUS, the
-// settings, the core commands and the test pattern. The board does not transmit anything over the air.
+// CSI rig firmware. Task 13 state: the link, the framing, HELLO, STATUS, the
+// settings, the core commands, the test pattern and a receive-only radio. The board does not transmit anything over the air.
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -12,6 +12,7 @@
 #include "sdkconfig.h"
 
 #include "cmd.h"
+#include "csi.h"
 #include "link.h"
 #include "out.h"
 #include "pattern.h"
@@ -131,6 +132,7 @@ void app_main(void)
     cmd_register("status", cmd_status);
     cmd_register("reboot", cmd_reboot);
     pattern_init();                     // registers pattern
+    csi_init();                         // the radio follows the settings; before cmd_init, so no change is missed
     cmd_init();
     status_send_hello();
     settings_send();

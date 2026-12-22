@@ -28,11 +28,23 @@ rig:
 Step 1 (Tasks 9–13) is under way on the first board, which arrived
 2026-12-21: it passed the genuineness check (`csi_rig/BOARDS.md`), is
 registered as `rx_a`, and runs firmware that answers HELLO, STATUS and
-commands over the chip's own USB port (Task 10) and keeps its settings in
-flash (Task 11). Not done yet: the test pattern and the link soak gate
-(Task 12), CSI from a named device (Task 13). The radio has not been used. The board's second USB port
-(the UART bridge) has never been connected, so the UART link variant is
-untested. Toolchain: `csi_rig/firmware/TOOLCHAIN.md`. Tests:
+commands over the chip's own USB port (Task 10), keeps its settings in flash
+(Task 11), generates the test pattern (Task 12) and, with `role=receiver`,
+listens on the radio and sends CSI records only for devices on its named list
+(Task 13, steps 1 to 4). The link gate passed on 2026-12-21; capacity and what
+happens when the host stops reading are in `csi_rig/firmware/LINK_CAPACITY.md`.
+Not done yet: Task 13 step 5 (CSI from the owner's access point, which needs
+its address typed at run time), so no CSI record has been seen on the wire.
+The radio has only ever received; that a started, unconnected station sends
+nothing has not been checked over the air. The board's second USB port (the
+UART bridge) has never been connected, so the UART link variant is untested.
+Windows doubles its serial buffer for the board each time that buffer
+overflows, until the board is replugged (a reboot by command does not reset
+it): do not run long reader pauses without need, and expect
+`test_host_stall_is_counted_not_hidden` to skip, with instructions, once the
+buffer has grown. That test passed on its real path on 2026-12-21, straight
+after the owner restarted the board.
+Toolchain: `csi_rig/firmware/TOOLCHAIN.md`. Tests:
 `python -m pytest tests -q`; tests that need a board are skipped unless
 `--csi-port` names one (`--csi-port COM3` on this machine, as the owner named
 it on 2026-12-21; check that it is still the board before trusting that).

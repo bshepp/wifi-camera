@@ -7,10 +7,11 @@ import pytest
 from csi_rig import protocol
 from csi_rig.accounting import verify_pattern
 from csi_rig.decode import decode_file
-from csi_rig.protocol import Cmd, PatternRecord, Status, T_ACK, T_CMD, T_PATTERN, T_STATUS, encode_record
+from csi_rig.protocol import Cmd, PatternRecord, Status, T_ACK, T_CMD, T_CSI, T_PATTERN, T_STATUS, encode_record
 from csi_rig.rawlog import RawWriter
 from csi_rig.serial_link import BoardLink, LinkTimeout
 from csi_rig.testpattern import pattern_bytes
+from tests.csi_logcheck import bytes_that_are_not_records, first_bytes_hex, split_cut_record
 
 pytestmark = pytest.mark.hil
 
@@ -384,3 +385,154 @@ def test_two_producers_never_send_an_unfinished_record(csi_port, tmp_path):
     assert statuses and all(s in (0, 3) for s in statuses)
     assert statuses.count(0) >= 0.9 * len(statuses)
     assert drops_seen_by_host(rep) == board_dropped     # drops are allowed, and every one is counted by the board
+
+
+# ---- Task 13: the radio listens, and nothing of an unlisted device leaves the board ----
+
+RECEIVER_SET = "set role=receiver band=2g channel=6 mode=ht20 named="
+LISTEN_SECONDS = 30                 # the brief's figure
+STARTUP_SECONDS = 10                # how long the radio may take to start hearing (PHY calibration included)
+
+
+def heard_in(records):
+    return [Status.unpack(r.payload).frames_heard for r in records if r.rtype == T_STATUS]
+
+
+def wait_until_heard(link, timeout=STARTUP_SECONDS):
+    """Wait until frames_heard has risen above the value seen at the start; returns the last STATUS seen."""
+    first = last_status(link).frames_heard
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        time.sleep(1.0)
+        st = last_status(link)
+        if st.frames_heard > first:
+            return st
+    pytest.fail(f"frames_heard stayed at {first} for {timeout} s: the radio hears nothing")
+
+
+# The brief's test. Channel 6 was audible where it was written; if it is silent where it runs, use the busiest
+# channel instead and say which.
+def test_unlisted_devices_never_leave_the_board(link):
+    try:
+        assert link.send_cmd(RECEIVER_SET).status == 0
+        link.take_records()
+        time.sleep(LISTEN_SECONDS)
+        recs = link.take_records()
+    finally:
+        link.send_cmd("set role=idle")
+    heard = heard_in(recs)
+    assert len(heard) >= 25
+    assert heard[-1] > heard[0]                       # the radio is hearing frames
+    assert not [r for r in recs if r.rtype == T_CSI]  # and none of it is sent to the host
+
+
+def test_receiver_puts_nothing_but_records_on_the_port(csi_port, tmp_path):
+    stem = tmp_path / "board"
+    link = BoardLink.open(csi_port, raw=RawWriter(stem))
+    try:
+        try:
+            assert link.send_cmd(RECEIVER_SET).status == 0
+            time.sleep(10)
+        finally:
+            assert link.send_cmd("set role=idle").status == 0
+        time.sleep(2)
+    finally:
+        link.close()
+    d = decode_file(stem)
+    stray, cut = split_cut_record(d, stem)
+    assert stray == bytes_that_are_not_records(d, stem)
+    if cut is not None:
+        print(f"a record cut by closing the port was excused: {cut[1]} bytes at {cut[0]}")
+    assert not stray, "bytes that are not records: " + ", ".join(
+        f"{o}+{n} first bytes {first_bytes_hex(stem, o, n)}" for o, n in stray[:10])
+    assert d.frame.crc_failures == 0 and d.unpack_failures == 0
+    assert d.status["frames_heard"][-1] > d.status["frames_heard"][0]   # the radio really ran meanwhile
+
+
+def test_role_idle_stops_the_radio(link):
+    try:
+        assert link.send_cmd(RECEIVER_SET).status == 0
+        wait_until_heard(link)
+    finally:
+        assert link.send_cmd("set role=idle").status == 0
+    time.sleep(1.0)                                  # frames the radio had already taken
+    link.take_records()
+    time.sleep(3.5)
+    heard = heard_in(link.take_records())
+    assert len(heard) >= 3 and len(set(heard)) == 1
+
+
+def test_receiver_role_survives_a_reboot_and_is_cleared_afterwards(link):
+    try:
+        assert link.send_cmd(RECEIVER_SET).status == 0
+        reboot_and_wait(link)
+        assert "role=receiver" in settings_of(link)
+        wait_until_heard(link)                       # no `set` after the reboot
+    finally:
+        assert link.send_cmd("set role=idle").status == 0
+    assert settings_of(link) == DEFAULT_SETTINGS
+
+
+# ---- Task 13, fix round 1: every radio configuration really starts on the radio ----
+
+COMBINATIONS = [f"band={b} channel={c} mode={m}"
+                for b, c in (("2g", 6), ("5g", 36)) for m in ("ht20", "ht40", "he20")]
+START_WAIT = 3.0                    # the csi task starts the radio after `set` has answered
+
+
+def error_logs(records):
+    """Texts of the level-1 LOG records."""
+    return [bytes(r.payload[1:]).decode("ascii", "replace") for r in records
+            if r.rtype == protocol.T_LOG and len(r.payload) >= 1 and r.payload[0] == 1]
+
+
+def restore_defaults(link):
+    link.send_cmd("set role=idle band=2g channel=6 mode=ht20 named=")
+
+
+def test_every_radio_configuration_starts(link):
+    failures = []
+    try:
+        for combo in COMBINATIONS:
+            link.send_cmd("set role=idle")
+            time.sleep(1.0)
+            link.take_records()
+            assert link.send_cmd(f"set role=receiver {combo} named=").status == 0, combo
+            time.sleep(START_WAIT)
+            recs = link.take_records()
+            heard = heard_in(recs)
+            errs = error_logs(recs)
+            alive = link.send_cmd("ping").status == 0
+            print(f"{combo}: error logs={errs} frames_heard {heard[0] if heard else None}"
+                  f"->{heard[-1] if heard else None} ping={alive}")
+            if errs or not alive:
+                failures.append(f"{combo}: LOG {errs}, ping answered={alive}")
+            link.send_cmd("set role=idle")
+    finally:
+        restore_defaults(link)
+    assert not failures, "; ".join(failures)
+
+
+def test_a_refused_configuration_is_logged_and_the_board_stays_up(link):
+    try:
+        link.send_cmd("set role=idle")
+        time.sleep(1.0)
+        link.take_records()
+        ack = link.send_cmd("set role=receiver band=5g channel=165 mode=ht40 named=")
+        if ack.status != 0:
+            # `set` itself refuses the combination: that is the refusal, and nothing reaches the radio.
+            assert ack.status == 2
+            return
+        time.sleep(START_WAIT)
+        recs = link.take_records()
+        assert len(error_logs(recs)) == 1, error_logs(recs)
+        heard = heard_in(recs)
+        time.sleep(3.0)
+        later = heard_in(link.take_records())
+        assert later and (not heard or later[-1] == heard[-1]) and len(set(later)) == 1, (heard, later)
+        assert link.send_cmd("ping").status == 0
+        link.send_cmd("set role=idle")
+        assert link.send_cmd(RECEIVER_SET).status == 0
+        wait_until_heard(link)                       # the refusal did not wedge the radio
+    finally:
+        restore_defaults(link)
