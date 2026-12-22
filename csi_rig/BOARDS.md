@@ -8,7 +8,7 @@ middle two bytes masked (`xx`); the full address is in that registry.
 
 | Board | MAC | Chip | Flash | PSRAM | Chip's own USB port | Bridge USB port | Verdict | Checked |
 |---|---|---|---|---|---|---|---|---|
-| `rx_a` | `38:44:be:xx:xx:3c` | ESP32-C5HR8, revision v1.0 | 8 MB (JEDEC manufacturer `5e`, device `4017`) | 8 MB in the chip's package; found and memory-tested at boot | `303A:1001`, serial number `38:44:BE:xx:xx:3C` (its own: it is the MAC) | Not yet connected | **Genuine. Runs the project's firmware and answers the host.** Bridge port and radio not yet checked | 2026-12-21 |
+| `rx_a` | `38:44:be:xx:xx:3c` | ESP32-C5HR8, revision v1.0 | 8 MB (JEDEC manufacturer `5e`, device `4017`) | 8 MB in the chip's package; found and memory-tested at boot | `303A:1001`, serial number `38:44:BE:xx:xx:3C` (its own: it is the MAC) | Not yet connected | **Genuine. Runs the project's firmware and answers the host.** Bridge port not yet checked. The radio has been exercised: Task 13's tests, and on 2026-12-21 the board received CSI from a named device on 2.4 GHz | 2026-12-21 |
 
 ## First board: the genuineness check, 2026-12-21
 
@@ -126,11 +126,11 @@ its port twice in quick succession (once to ask, once to use); that worked
 three times out of three on this machine, and the `boot_id` was the same
 across every open, so opening the port does not reset the board.
 
-The eight hardware tests (`python -m pytest tests/test_csi_hil.py -q
---csi-port COM3`) pass.
+The hardware tests (`python -m pytest tests/test_csi_hil.py -q
+--csi-port COM3`), 29 of them in the file, pass; the host-stall test skips on a board whose Windows buffer has grown (replug the board before it).
 
 **Still to do for this board:**
 
 - Connect the bridge port, record its USB ids and serial number here, and add
   the ids to `KNOWN_USB_IDS` (Task 9, step 6).
-- The radio is first exercised in Task 13 (receive only).
+- The radio has been exercised, receive only (Task 13; CSI from a named device on 2.4 GHz, 2026-12-21). It has never sent anything, and that a started, unconnected station sends nothing has not been checked over the air.

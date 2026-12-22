@@ -139,10 +139,28 @@ bool link_send(const uint8_t *rec, size_t len, TickType_t wait)
     return sent;
 }
 
+// Returns what has arrived, like the USB variant: uart_read_bytes() (v6.1.1) waits until all `length` bytes have
+// arrived or the wait ends, so a 15-byte command would sit in the driver until about a kilobyte more came. So wait
+// for one byte only, then take what is already buffered, without waiting, and never more than `cap`.
+// This path was fixed by reading the vendor's code and has never been run (the bridge port has no cable).
 int link_recv(uint8_t *buf, size_t cap, TickType_t wait)
 {
-    int n = uart_read_bytes(LINK_UART, buf, cap, wait);
-    return n < 0 ? 0 : n;
+    if (cap == 0) {
+        return 0;
+    }
+    int n = uart_read_bytes(LINK_UART, buf, 1, wait);
+    if (n <= 0) {
+        return 0;
+    }
+    size_t buffered = 0;
+    if (cap > 1 && uart_get_buffered_data_len(LINK_UART, &buffered) == ESP_OK && buffered > 0) {
+        size_t more = buffered < cap - 1 ? buffered : cap - 1;
+        int m = uart_read_bytes(LINK_UART, buf + 1, (uint32_t)more, 0);
+        if (m > 0) {
+            n += m;
+        }
+    }
+    return n;
 }
 
 bool link_flush(TickType_t wait)

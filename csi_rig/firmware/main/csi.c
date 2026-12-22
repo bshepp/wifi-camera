@@ -20,7 +20,8 @@
 static const char *TAG = "csi";
 
 static TaskHandle_t s_task;
-static bool s_wifi_inited;      // esp_wifi_init done (kept across stop and start)
+static bool s_wifi_inited;      // esp_wifi_init done (kept across stop and start; it must never run twice)
+static bool s_wifi_ready;       // and esp_wifi_set_storage and esp_wifi_set_mode done: a start retries only what failed
 static bool s_running;          // Wi-Fi started and CSI on
 static settings_t s_applied;    // band, channel, mode of the running radio
 static bool s_failed;           // the last start was refused for the radio settings in s_failed_cfg
@@ -77,7 +78,9 @@ static void csi_rx_cb(void *ctx, wifi_csi_info_t *info)
     h.sig_len = (uint16_t)rc->sig_len;
     h.comp_gain = 1.0f;
     h.csi_len = info->len;
-    out_send2(T_CSI, &h, sizeof h, info->buf, info->len, OUT_RIG);
+    // Named devices are not the rig: a dropped record is counted in dropped_ambient, so dropped_rig counts
+    // records of the rig's own (the test pattern now, the rig's sender in step 2) and nothing else.
+    out_send2(T_CSI, &h, sizeof h, info->buf, info->len, OUT_AMBIENT);
 }
 
 // ---- starting and stopping the radio: in the csi task only -----------------------------------
@@ -117,24 +120,23 @@ static void stop_radio(void)
 
 static wifi_second_chan_t second_channel(const settings_t *s)
 {
-    if (s->mode != MODE_HT40) {
-        return WIFI_SECOND_CHAN_NONE;
+    bool above = false;
+    if (s->mode != MODE_HT40 || !settings_ht40_partner(s->band, s->channel, &above)) {
+        return WIFI_SECOND_CHAN_NONE;       // on 5 GHz the radio pairs the channels itself and ignores this
     }
-    if (s->band == BAND_2G) {
-        return s->channel <= 7 ? WIFI_SECOND_CHAN_ABOVE : WIFI_SECOND_CHAN_BELOW;
-    }
-    switch (s->channel) {       // ignored by the radio on 5 GHz, which pairs them itself
-    case 36: case 44: case 149: case 157: return WIFI_SECOND_CHAN_ABOVE;
-    default: return WIFI_SECOND_CHAN_BELOW;
-    }
+    return above ? WIFI_SECOND_CHAN_ABOVE : WIFI_SECOND_CHAN_BELOW;
 }
 
 static bool configure_radio(const settings_t *s)
 {
     // Call order of Espressif's csi_recv example for the C5: start, band mode, protocols, bandwidths,
     // power save, channel; then promiscuous, CSI config, CSI callback, CSI on.
-    if (s->mode == MODE_HT40 && s->band == BAND_5G && s->channel == 165) {
-        log_error("ht40 on channel 165 (no 40 MHz partner)", ESP_ERR_NOT_SUPPORTED);
+    bool above;
+    if (s->mode == MODE_HT40 && !settings_ht40_partner(s->band, s->channel, &above)) {
+        // settings_valid refuses this combination (the same rule, settings_ht40_partner), so `set` answers 2 and
+        // a stored set that has it is not used: no test can reach this path any more. It stays as the board's
+        // answer if one ever gets here: one LOG record, and the radio stays off.
+        log_error("ht40 without a 40 MHz partner", ESP_ERR_NOT_SUPPORTED);
         return false;
     }
     const bool he = s->mode == MODE_HE20;
@@ -187,9 +189,12 @@ static bool start_radio(const settings_t *s)
         }
         wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
         STEP(esp_wifi_init(&init));
+        s_wifi_inited = true;           // at once: a second esp_wifi_init fails with ESP_ERR_INVALID_STATE for good
+    }
+    if (!s_wifi_ready) {
         STEP(esp_wifi_set_storage(WIFI_STORAGE_RAM));
         STEP(esp_wifi_set_mode(WIFI_MODE_STA));
-        s_wifi_inited = true;           // only now: a failure above is retried with the next start
+        s_wifi_ready = true;            // a failure above is retried with the next start, without esp_wifi_init
     }
     if (!configure_radio(s)) {
         stop_radio();

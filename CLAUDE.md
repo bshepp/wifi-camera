@@ -48,6 +48,10 @@ it): do not run long reader pauses without need, and expect
 `test_host_stall_is_counted_not_hidden` to skip, with instructions, once the
 buffer has grown. That test passed on its real path on 2026-12-21, straight
 after the owner restarted the board.
+Step 1 had its whole-step review on 2026-12-21; its three important findings
+(the UART variant's receive path, a record cut by `reboot`, the drop counter
+for named devices) are fixed, and the plan's last note lists what it hands to
+the step 2 plan. The board runs build `10d7ae41`.
 Toolchain: `csi_rig/firmware/TOOLCHAIN.md`. Tests:
 `python -m pytest tests -q`; tests that need a board are skipped unless
 `--csi-port` names one (`--csi-port COM3` on this machine, as the owner named

@@ -24,6 +24,13 @@ typedef struct {
     uint8_t n_named;
 } settings_t;
 
+// The one rule for 40 MHz (mode=ht40), used by settings_valid and by the radio code so they cannot drift apart:
+// false if the channel has no 40 MHz partner (5 GHz channel 165; a channel the band does not have), else true
+// with *above set to whether the secondary channel lies above the primary (true) or below it (false).
+//   2g: channels 1 to 7 take the secondary ABOVE (primary + 4), channels 8 to 11 BELOW (primary - 4).
+//   5g: 36, 44, 149, 157 take ABOVE; 40, 48, 153, 161 take BELOW.
+bool settings_ht40_partner(band_t band, uint8_t channel, bool *above);
+
 // Loads the settings from flash, or takes the defaults when flash holds
 // nothing usable (nothing, another layout, damaged data). Registers the
 // commands `get` and `set`, so it comes before cmd_init. Call it once.

@@ -124,25 +124,37 @@ listens on the band, channel and mode of the settings (Wi-Fi station mode,
 never connected, promiscuous, storage in RAM, power save off). Every frame it
 hears adds one to `frames_heard`; a frame whose source is on the `named` list
 also adds one to `frames_accepted` and goes out as one CSI record (`src_class`
-1, `src_id` the MAC and two zero bytes, the CSI bytes as delivered). A frame
+1, `src_id` the MAC and two zero bytes, the CSI bytes as delivered). Such a record that the board has no room
+for is dropped and counted in `dropped_ambient` (which counts dropped records of named and ambient devices);
+`dropped_rig` counts only the rig's own records (the test pattern now, the rig's sender in step 2). A frame
 from any other source produces nothing: no record, no log line. The board never
 connects, scans or sends. `role=idle` stops Wi-Fi. A `set` returns at once and
 the radio starts a few seconds later (a task of its own does it), so watch
 `frames_heard` rise; a stored `role=receiver` is applied at boot. If the radio
 refuses a setting, Wi-Fi is stopped and one LOG record (level 1) names the call
-and its error; after a refused start, `set role=idle` and then `set role=receiver ...` again to retry. To listen to your own access point:
+and its error; after a refused start, `set role=idle` and then `set role=receiver ...` again to retry (a refusal of
+the one-time set-up, storage or mode, is retried by that start without calling `esp_wifi_init` a second time). To listen to your own access point:
 `python -m csi_rig.board cmd --port <P> "set role=receiver band=2g channel=<c> mode=ht20 named=<AP MAC>"`.
 With `mode=ht40` the secondary channel is above the primary on 2.4 GHz channels
 1 to 7 and below it on 8 to 11; on 5 GHz 36, 44, 149 and 157 pair above, and 40,
 48, 153 and 161 below (the radio decides this itself there); `ht40` on 5 GHz
-channel 165 is refused. `mode=he20` also lets the radio decode 802.11ax.
+channel 165, which has no 40 MHz partner, is a bad value: `set` answers ACK 2 and saves nothing, whichever of
+`channel` and `mode` the command changes. `mode=he20` also lets the radio decode 802.11ax.
 
 Records go over the chip's own USB port (USB Serial/JTAG). Measured capacity
 834,869 bytes/s; usable ceiling, half of that, 417,434 bytes/s; the ten-minute
 gate (556-byte records at 400 a second) passed on 2026-12-21. The tables, and
 what happens when the host stops reading, are in `firmware/LINK_CAPACITY.md`.
 The UART variant builds and is untested: its cable has never been connected,
-and at 3,000,000 baud it cannot carry more than 300,000 bytes/s.
+and at 3,000,000 baud it cannot carry more than 300,000 bytes/s. Its receive path (`link_recv`) was fixed by
+reading the vendor's code (v6.1.1's `uart_read_bytes` waits until the whole length has arrived, so a short
+command was never answered); that fix has never been run.
+
+`reboot` closes the board's output queue (`out_close`), waits until everything queued has left, then restarts:
+no record is cut by the restart. If no host is reading, the wait ends after 2 s and the restart throws away what
+is still queued: the host sees the record that was in flight as a damaged run, and whole records still waiting
+are lost with no count, because the board's counters restart as well. A `reboot` sent while the board's queue is
+full (the test pattern above link capacity) is usually not acknowledged, although the board does restart.
 
 Hardware tests: `python -m pytest tests/test_csi_hil.py -q --csi-port COM3`.
 The host-stall test pauses the reader until Windows itself stops taking data from the board. Each such overflow

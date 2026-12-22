@@ -19,6 +19,8 @@ static RingbufHandle_t s_ring;
 // whenever it frees ring space, so a control record that found the ring full can try again at once.
 static SemaphoreHandle_t s_build_mutex;
 static SemaphoreHandle_t s_room;
+// Set by out_close; read and written only while holding s_build_mutex.
+static bool s_closed;
 
 static void count_drop(out_class_t cls)
 {
@@ -67,6 +69,13 @@ bool out_send2(uint8_t type, const void *hdr, uint16_t hdr_len, const void *body
     // never wait behind a control record's CONTROL_WAIT_MS; it waits only for another task's one encode.
     for (;;) {
         xSemaphoreTake(s_build_mutex, portMAX_DELAY);
+        if (s_closed) {
+            // Tested here, in the region the mutex guards: out_close cannot return while a producer is between
+            // acquire and complete, and one that comes after it, or that slept on s_room, finds this and leaves.
+            xSemaphoreGive(s_build_mutex);
+            count_drop(cls);
+            return false;
+        }
         void *item = NULL;
         bool got = xRingbufferSendAcquire(s_ring, &item, total, 0) == pdTRUE;
         if (got) {
@@ -89,6 +98,15 @@ bool out_send2(uint8_t type, const void *hdr, uint16_t hdr_len, const void *body
         waited = true;
         xSemaphoreTake(s_room, wait - used);    // result ignored: the loop tries again and checks the time
     }
+}
+
+void out_close(void)
+{
+    // The mutex is held only for the flag, so a producer (the Wi-Fi task included) waits no longer for this than
+    // it waits for another producer's one encode. Taking it means no task is between acquire and complete.
+    xSemaphoreTake(s_build_mutex, portMAX_DELAY);
+    s_closed = true;
+    xSemaphoreGive(s_build_mutex);
 }
 
 bool out_send(uint8_t type, const void *payload, uint16_t len, out_class_t cls)

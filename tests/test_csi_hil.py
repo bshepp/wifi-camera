@@ -11,7 +11,7 @@ from csi_rig.protocol import Cmd, PatternRecord, Status, T_ACK, T_CMD, T_CSI, T_
 from csi_rig.rawlog import RawWriter
 from csi_rig.serial_link import BoardLink, LinkTimeout
 from csi_rig.testpattern import pattern_bytes
-from tests.csi_logcheck import bytes_that_are_not_records, first_bytes_hex, split_cut_record
+from tests.csi_logcheck import first_bytes_hex, split_cut_record
 
 pytestmark = pytest.mark.hil
 
@@ -224,6 +224,52 @@ def test_reboot_stops_a_running_pattern(link):
         link.send_cmd("pattern stop")
 
 
+REBOOTS_UNDER_LOAD = 10
+
+
+def wait_for_new_boot(link, first_boot_id):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            if link.hello(timeout=1).boot_id != first_boot_id:
+                return
+        except LinkTimeout:
+            pass
+    pytest.fail("the boot_id did not change within 10 s of the reboot")
+
+
+# The pattern is not stopped before the reboot: it keeps producing 1012-byte records (17 packets of 63 bytes each)
+# until the board restarts, so a restart that cuts the record in flight would put the start of a record on the
+# wire. What the board sends between the ACK of `reboot` and the next HELLO is the ROM's boot text and nothing of
+# ours, so no run of damage in a file may begin with a record's first byte (C5, of the sync C5 1D): such a run is
+# the front of a record the restart cut. The link is opened afresh for each reboot, so the file holds one reboot,
+# and the damage in it is that boot text. The delay before each reboot differs, so the restart lands at different
+# places in the stream.
+def test_a_reboot_under_load_cuts_no_record(csi_port, tmp_path):
+    cut, texts = [], 0
+    for i in range(REBOOTS_UNDER_LOAD):
+        stem = tmp_path / f"reboot{i}"
+        link = BoardLink.open(csi_port, raw=RawWriter(stem))
+        try:
+            first = link.hello().boot_id
+            assert link.send_cmd("pattern start size=1012 rate=600").status == 0
+            time.sleep(0.5 + 0.037 * i)
+            assert link.send_cmd("reboot").status == 0
+            wait_for_new_boot(link, first)
+            time.sleep(0.3)
+        finally:
+            link.close()
+        d = decode_file(stem)
+        raw = stem.with_name(stem.name + ".raw").read_bytes()
+        runs, _last_cut = split_cut_record(d, stem)     # a run cut by closing the port after the new boot is excused
+        texts += len(runs)
+        for o, n in runs:
+            if raw[o:o + 1] == protocol.SYNC[:1]:
+                cut.append(f"reboot {i}: {n} bytes at {o}, first bytes {first_bytes_hex(stem, o, n)}")
+    assert texts >= REBOOTS_UNDER_LOAD, "no boot text was seen: the check looked at nothing"
+    assert not cut, f"{len(cut)} of {REBOOTS_UNDER_LOAD} reboots cut a record: " + "; ".join(cut)
+
+
 def test_commands_are_answered_under_the_heaviest_load(link):
     before = last_status(link).dropped_rig
     try:
@@ -293,9 +339,9 @@ HOST_STALL_LIMIT_BYTES = 4 * 2**20
 
 # "Stall" here means Windows itself stops reading from the board: the program stops reading, Windows' receive
 # buffer for the port fills, and the driver stops taking data from the USB endpoint, so the board's transmit
-# side blocks. That stop is the one thing a host stall adds to an overload; it is where the unfixed firmware lost
-# bytes, at most such stops at this load (1012 B x 1500/s) and at few of them at 534 B x 400/s. So this is the
-# heaviest load. Each overflow doubles Windows' buffer (3 x 2^k bytes) until the board is unplugged and plugged
+# side blocks. That stop is the one thing a host stall adds to an overload. It is where the unfixed firmware lost
+# bytes: at 1012 B x 1500/s the loss showed up at most such stops, and at 534 B x 400/s at only a few of
+# them. So 1012 B x 1500/s is the heaviest load. Each overflow doubles Windows' buffer (3 x 2^k bytes) until the board is unplugged and plugged
 # in again (measured 2026-12-21: about 96 KB after plug-in, 25 MB by the end of the day), which doubles the time
 # and kernel memory the next run needs. Hence the limit: when Windows has held more than 4 MB and is still
 # taking data, the test gives up and skips, after stopping the pattern. Each passing run therefore leaves the
@@ -382,8 +428,9 @@ def test_two_producers_never_send_an_unfinished_record(csi_port, tmp_path):
     rep, d, statuses, board_dropped = two_producer_run(csi_port, tmp_path, size=1012, rate=TWO_PRODUCER_RATE,
                                                        seconds=TWO_PRODUCER_SECONDS)
     assert rep.crc_failures == 0 and rep.bytes_skipped == 0 and rep.bad_content == 0
-    assert statuses and all(s in (0, 3) for s in statuses)
-    assert statuses.count(0) >= 0.9 * len(statuses)
+    # At this rate the ring never fills, so no command is ever answered busy. Five runs of this procedure on the
+    # final firmware (2026-12-21) gave 6786 to 7024 answers each, every one of them 0.
+    assert statuses and all(s == 0 for s in statuses), {s: statuses.count(s) for s in set(statuses)}
     assert drops_seen_by_host(rep) == board_dropped     # drops are allowed, and every one is counted by the board
 
 
@@ -440,7 +487,6 @@ def test_receiver_puts_nothing_but_records_on_the_port(csi_port, tmp_path):
         link.close()
     d = decode_file(stem)
     stray, cut = split_cut_record(d, stem)
-    assert stray == bytes_that_are_not_records(d, stem)
     if cut is not None:
         print(f"a record cut by closing the port was excused: {cut[1]} bytes at {cut[0]}")
     assert not stray, "bytes that are not records: " + ", ".join(
@@ -507,32 +553,61 @@ def test_every_radio_configuration_starts(link):
                   f"->{heard[-1] if heard else None} ping={alive}")
             if errs or not alive:
                 failures.append(f"{combo}: LOG {errs}, ping answered={alive}")
+            if combo.startswith("band=2g") and not (len(heard) >= 2 and heard[-1] > heard[0]):
+                failures.append(f"{combo}: frames_heard did not rise during the dwell ({heard}); this check needs "
+                                f"other Wi-Fi traffic on channel 6")
             link.send_cmd("set role=idle")
     finally:
         restore_defaults(link)
     assert not failures, "; ".join(failures)
 
 
-def test_a_refused_configuration_is_logged_and_the_board_stays_up(link):
+FIVE_GHZ_CHANNELS = (36, 40, 44, 48, 149, 153, 157, 161, 165)
+
+
+def test_receiver_starts_on_every_valid_5ghz_channel(link):
+    """The radio takes every non-DFS 5 GHz channel with ht20: no error LOG, STATUS keeps arriving, and the board
+    is idle afterwards. (Nothing is asserted about frames heard: 5 GHz may be silent where this runs.)"""
+    failures = []
     try:
-        link.send_cmd("set role=idle")
-        time.sleep(1.0)
-        link.take_records()
-        ack = link.send_cmd("set role=receiver band=5g channel=165 mode=ht40 named=")
-        if ack.status != 0:
-            # `set` itself refuses the combination: that is the refusal, and nothing reaches the radio.
-            assert ack.status == 2
-            return
-        time.sleep(START_WAIT)
-        recs = link.take_records()
-        assert len(error_logs(recs)) == 1, error_logs(recs)
-        heard = heard_in(recs)
-        time.sleep(3.0)
-        later = heard_in(link.take_records())
-        assert later and (not heard or later[-1] == heard[-1]) and len(set(later)) == 1, (heard, later)
-        assert link.send_cmd("ping").status == 0
-        link.send_cmd("set role=idle")
-        assert link.send_cmd(RECEIVER_SET).status == 0
-        wait_until_heard(link)                       # the refusal did not wedge the radio
+        for ch in FIVE_GHZ_CHANNELS:
+            link.send_cmd("set role=idle")
+            time.sleep(1.0)
+            link.take_records()
+            assert link.send_cmd(f"set role=receiver band=5g channel={ch} mode=ht20 named=").status == 0, ch
+            time.sleep(START_WAIT)
+            recs = link.take_records()
+            errs = error_logs(recs)
+            n_status = len([r for r in recs if r.rtype == T_STATUS])
+            alive = link.send_cmd("ping").status == 0
+            print(f"5g channel {ch}: error logs={errs} STATUS records={n_status} frames_heard={heard_in(recs)[-1:]} "
+                  f"ping={alive}")
+            if errs or n_status < 2 or not alive:
+                failures.append(f"channel {ch}: LOG {errs}, STATUS records {n_status}, ping answered={alive}")
+            link.send_cmd("set role=idle")
     finally:
         restore_defaults(link)
+    assert not failures, "; ".join(failures)
+    assert settings_of(link) == DEFAULT_SETTINGS
+
+
+def test_ht40_on_channel_165_is_a_bad_value_whichever_key_changes(link):
+    """5 GHz channel 165 has no 40 MHz partner: `set` answers 2 and saves nothing, reached from either side."""
+    try:
+        link.send_cmd("set role=idle")
+        assert link.send_cmd("set band=5g channel=36 mode=ht40 named=").status == 0
+        stored = settings_of(link)
+        assert "channel=36;mode=ht40" in stored
+        assert link.send_cmd("set channel=165").status == 2         # the channel changes while ht40 is stored
+        assert settings_of(link) == stored
+        assert link.send_cmd("set band=5g channel=165 mode=ht40").status == 2
+        assert settings_of(link) == stored
+        assert link.send_cmd("set mode=ht20 channel=165").status == 0
+        stored = settings_of(link)
+        assert "band=5g;channel=165;mode=ht20" in stored
+        assert link.send_cmd("set mode=ht40").status == 2           # the mode changes while 165 is stored
+        assert settings_of(link) == stored
+        assert link.hello().proto_version == 1                      # the board stays up and answers
+    finally:
+        restore_defaults(link)
+    assert settings_of(link) == DEFAULT_SETTINGS

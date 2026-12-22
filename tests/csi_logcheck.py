@@ -27,8 +27,12 @@ def first_bytes_hex(stem, offset, n):
 def split_cut_record(d, stem):
     """(damage runs that are not records, the one excused run or None) of a decoded log.
 
-    Closing the port can cut the record that was arriving. That run is excused only if it is the last run,
-    ends exactly at the end of the raw file, and its bytes, read from the file, begin a record.
+    Closing the port can cut the record that was arriving. The excuse is exactly this wide: the last run, ending at
+    the very end of the raw file, which begins with a valid header, as far as it goes (sync, a known type, protocol version, a
+    length within the maximum) and is shorter than the whole record that header declares. Whatever bytes follow
+    the header are excused too, because a cut record has no CRC to check them against; so a run of the right
+    length that is not really a record, but starts like one, passes. A run that is a whole record's length or
+    longer, or that is not at the end of the file, is never excused.
     """
     runs = [(int(o), int(n)) for o, n in d.damage.tolist()]
     if not runs:

@@ -61,6 +61,22 @@ static bool channel_valid(band_t band, uint8_t channel)
     return false;
 }
 
+bool settings_ht40_partner(band_t band, uint8_t channel, bool *above)
+{
+    if (!channel_valid(band, channel)) {
+        return false;
+    }
+    if (band == BAND_2G) {
+        *above = channel <= 7;
+        return true;
+    }
+    switch (channel) {
+    case 36: case 44: case 149: case 157: *above = true; return true;
+    case 40: case 48: case 153: case 161: *above = false; return true;
+    default: return false;      // 165
+    }
+}
+
 // A named device is a single station: not all zeros, and not a group address (which includes broadcast).
 static bool mac_valid(const uint8_t mac[6])
 {
@@ -73,6 +89,10 @@ static bool settings_valid(const settings_t *s)
     if (s->role > ROLE_RECEIVER || s->band > BAND_5G || s->mode > MODE_HE20 ||
         !channel_valid(s->band, s->channel) || s->n_named > SETTINGS_MAX_NAMED) {
         return false;
+    }
+    bool above;
+    if (s->mode == MODE_HT40 && !settings_ht40_partner(s->band, s->channel, &above)) {
+        return false;       // a combination the radio can never start is a bad value
     }
     for (int i = 0; i < s->n_named; i++) {
         if (!mac_valid(s->named[i])) {
@@ -264,10 +284,15 @@ void settings_init(void)
 
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        // The partition holds nothing this firmware can use (this firmware is its only user).
+        // The partition holds nothing this firmware can use. Wi-Fi and the PHY calibration data live in the same
+        // partition and are not this firmware's to keep: erasing them costs one recalibration at the next start.
         ESP_LOGW(TAG, "NVS unusable (%s), erasing it", esp_err_to_name(err));
-        nvs_flash_erase();
-        err = nvs_flash_init();
+        err = nvs_flash_erase();
+        if (err == ESP_OK) {
+            err = nvs_flash_init();
+        } else {
+            ESP_LOGE(TAG, "NVS erase failed (%s)", esp_err_to_name(err));
+        }
     }
     s_nvs_ok = (err == ESP_OK);
     if (!s_nvs_ok) {
@@ -390,7 +415,7 @@ bool settings_send(void)
     char text[160];
     size_t n = settings_format(text, sizeof text);
     if (n >= sizeof text) {
-        return false;       // cannot happen: the longest text is 114 characters
+        return false;       // cannot happen: the longest text is 121 characters (role=receiver, 5g channel 165, four named MACs)
     }
     return out_send(T_SETTINGS, text, (uint16_t)n, OUT_CONTROL);
 }

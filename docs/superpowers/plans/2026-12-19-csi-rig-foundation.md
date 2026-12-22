@@ -1248,3 +1248,12 @@ If channel 6 is silent where the test runs, use the busiest channel instead and 
 - *Not done: the check that a started, unconnected station sends nothing (the firmware makes no connect, scan or send call; only listening over the air can show it).*
 
 **Step 1 is complete here.** Report to the owner: the genuineness row, both link capacities and the choice, the gate report, and the named-device findings. Those four results are the inputs to the step 2 plan.
+
+*Whole-step review of Tasks 9 to 13, 2026-12-21: nothing critical; three important findings and eleven small ones, fixed the same night in one pass and checked once more (firmware build `10d7ae41`; 29 hardware tests, 273 tests without a board).*
+
+- *The UART variant could not have answered a command: its receive call waited for about 1 KB before returning. Fixed by reading the vendor's code; it builds; it has still never been run.*
+- *A `reboot` could cut a record while anything was still producing. The out queue now closes first, then empties, then the board restarts. A test reboots ten times with the pattern running: before the fix 11 of 30 reboots cut a record, after it none of 30. Two things remain true and are written in the README: with no host reading, the restart throws away what is still queued; and a `reboot` sent while the queue is full is usually not acknowledged.*
+- *Named-device records count their drops in `dropped_ambient`, not `dropped_rig`, which reverses a ruling made in Task 13: `dropped_rig` is the host's witness for the rig's own packets.*
+- *Also: `ht40` on 5 GHz channel 165 is refused by `set` (ACK 2) instead of failing at the radio; every valid 5 GHz channel has been started on the radio; the boot HELLO no longer waits for the radio; a test without a board guards the 63-byte packet change in the driver copy.*
+
+*Inputs this review adds for the step 2 plan: rig records need precedence over named ones in the out queue (a cap or a reserved share); whether a transmitting role may be kept in flash at all, since a kept sender role would transmit wherever the board is powered; the ACK of a `reboot` under overload; the gain fields, which this firmware leaves at 0; the over-the-air check that a listening board sends nothing; reception from a named device on 5 GHz.*

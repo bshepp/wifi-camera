@@ -69,15 +69,23 @@ static int cmd_status(const char *args, char *msg, size_t cap)
     return ACK_OK;
 }
 
-// Both waits are bounds, not delays: a reboot command must not be able to hang
-// the board when no host is reading, so when they run out it restarts anyway.
+// The wait is a bound, not a delay: a reboot command must not be able to hang the board when no host is
+// reading, so when it runs out the board restarts anyway.
 #define REBOOT_FLUSH_TICKS pdMS_TO_TICKS(2000)
 
-// Runs at a lower priority than the command task, so on this single core it
-// starts only once the command task has queued the ACK and gone back to waiting.
+// Runs at a lower priority (4) than the command task (5), so on this single core it starts only once the command
+// task has queued the ACK of `reboot` and gone back to waiting: the ACK is in the ring before out_close, and is
+// sent. The exception is a full ring, the usual state under overload: the ACK is then still waiting for room
+// when the close comes and is refused, so the host sees a reboot with no ACK, never a cut one. After out_close
+// no producer can add a record, whatever it is and whatever its priority (the pattern task, the CSI callback,
+// the command task answering a later command), so out_flush sees the ring empty for good and nothing is queued
+// after it for the restart to cut. If no host is reading, out_flush gives up at its bound and the restart throws
+// away what is still queued. The host sees the record that was in flight as a damaged run (its first bytes, then
+// the boot text); whole records still waiting are lost with no count, because the counters restart as well.
 static void reboot_task(void *arg)
 {
     (void)arg;
+    out_close();
     out_flush(REBOOT_FLUSH_TICKS);      // everything queued, the ACK included, has left the board
     esp_restart();
 }
@@ -95,7 +103,6 @@ static int cmd_reboot(const char *args, char *msg, size_t cap)
         return ACK_BUSY;
     }
     requested = true;
-    pattern_stop();     // pattern records would keep the out ring from emptying, and a restart could cut one
     snprintf(msg, cap, "rebooting");
     return ACK_OK;
 }
@@ -132,9 +139,12 @@ void app_main(void)
     cmd_register("status", cmd_status);
     cmd_register("reboot", cmd_reboot);
     pattern_init();                     // registers pattern
-    csi_init();                         // the radio follows the settings; before cmd_init, so no change is missed
-    cmd_init();
+    // The boot HELLO and SETTINGS go out before csi_init: the csi task (priority 3) runs at once, above this task
+    // (priority 1), and a stored role=receiver would start the radio before they were queued. Everything they
+    // need is registered and loaded by here; no command is handled before cmd_init.
     status_send_hello();
     settings_send();
+    csi_init();                         // the radio follows the settings; before cmd_init, so no change is missed
+    cmd_init();
     ESP_LOGI(TAG, "csi_rig: up, records go on %s", LINK_NAME);
 }
