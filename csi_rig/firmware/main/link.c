@@ -32,6 +32,9 @@ static SemaphoreHandle_t s_send_mutex;
 // send (v6.1.1, usb_serial_jtag.c): it queues all of it or none, and returns
 // 0 on a timeout. The driver gives no way to ask for free space, so link_send
 // writes with the caller's wait and checks that the answer is all or nothing.
+// The driver is the project's copy in components/esp_driver_usb_serial_jtag:
+// it sends at most 63 bytes a packet, so Windows cannot lose part of a
+// transfer when it stops reading (TOOLCHAIN.md, "Where v6.1.1 differs").
 
 void link_init(void)
 {

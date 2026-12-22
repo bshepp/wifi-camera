@@ -19,6 +19,7 @@ void out_init(void);
 bool out_send(uint8_t type, const void *payload, uint16_t len, out_class_t cls);
 
 // The same for a payload given as a header and a body, joined into one record.
+// Callable from tasks only; may block for the time another task takes to encode one record.
 bool out_send2(uint8_t type, const void *hdr, uint16_t hdr_len, const void *body, uint16_t body_len,
                out_class_t cls);
 

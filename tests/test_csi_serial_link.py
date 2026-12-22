@@ -423,3 +423,40 @@ def test_fake_board_drops_above_rate(fake_clock):
     link.close()
     counters = [PatternRecord.unpack(r.payload).counter for r in records if r.rtype == T_PATTERN]
     assert len(counters) == 90 and 9 not in counters and 99 not in counters
+
+
+def test_a_paused_reader_reads_nothing_until_resumed(fake_serial):
+    link = BoardLink(fake_serial)
+    try:
+        link.pause_reading()
+        time.sleep(0.05)                    # a read already under way may still finish
+        link.take_records()
+        fake_serial.inject(encode_record(T_LOG, b"\x03while paused"))
+        time.sleep(0.1)
+        assert link.take_records() == [] and fake_serial.in_waiting > 0
+        link.resume_reading()
+        wait_until(lambda: [r for r in link.take_records() if r.rtype == T_LOG])
+    finally:
+        link.close()
+
+
+def test_bytes_waiting_counts_what_the_paused_reader_has_not_taken(fake_serial):
+    link = BoardLink(fake_serial)
+    try:
+        link.pause_reading()
+        time.sleep(0.05)                    # a read already under way may still finish
+        link.take_records()
+        record = encode_record(T_LOG, b"\x03while paused")
+        fake_serial.inject(record)
+        assert link.bytes_waiting() == len(record)
+        link.resume_reading()
+        wait_until(lambda: link.bytes_waiting() == 0)
+    finally:
+        link.close()
+
+
+def test_close_works_while_the_reader_is_paused(fake_serial):
+    link = BoardLink(fake_serial)
+    link.pause_reading()
+    link.close()
+    assert link.closed and link.error is None

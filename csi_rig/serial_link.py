@@ -155,6 +155,8 @@ class BoardLink:
         self._hello_count = 0
         self._last_hello: Hello | None = None
         self._stop = False
+        self._reading = threading.Event()       # clear while the reader is paused
+        self._reading.set()
         self.closed = False
         self.error: Exception | None = None
         self._thread = threading.Thread(target=self._read_loop, name="csi-reader", daemon=True)
@@ -172,6 +174,9 @@ class BoardLink:
     def _read_loop(self) -> None:
         try:
             while not self._stop:
+                if not self._reading.is_set():
+                    self._reading.wait(READ_TIMEOUT_S)      # paused: read nothing, still notice close()
+                    continue
                 data = self._ser.read(self._ser.in_waiting or 1)
                 mono_ns, wall = self._clock(), self._wall()
                 if not data:
@@ -256,6 +261,20 @@ class BoardLink:
             if self.closed:
                 raise LinkClosed("link closed while waiting for HELLO") from self.error
             raise LinkTimeout(f"no HELLO record within {timeout} s")
+
+    def pause_reading(self) -> None:
+        """Stop reading the port until resume_reading(); what the board sends meanwhile waits in the OS buffer
+        or, once that is full, is dropped by the board and counted there. For tests of that loss."""
+        self._reading.clear()
+
+    def resume_reading(self) -> None:
+        self._reading.set()
+
+    def bytes_waiting(self) -> int:
+        """Bytes the operating system holds for this port that the reader has not taken yet (pyserial's
+        in_waiting). Safe to call from another thread, also while reading is paused. For tests of a host stall:
+        when it stops growing during a pause, the OS has stopped taking data from the board."""
+        return int(self._ser.in_waiting)
 
     def take_records(self) -> list[Record]:
         with self._cond:

@@ -3,6 +3,7 @@
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/ringbuf.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 #include "link.h"
@@ -14,6 +15,10 @@
 #define LINK_WAIT_MS 100
 
 static RingbufHandle_t s_ring;
+// s_build_mutex: only one producer at a time between acquire and complete. s_room: given by the writer
+// whenever it frees ring space, so a control record that found the ring full can try again at once.
+static SemaphoreHandle_t s_build_mutex;
+static SemaphoreHandle_t s_room;
 
 static void count_drop(out_class_t cls)
 {
@@ -49,17 +54,41 @@ bool out_send2(uint8_t type, const void *hdr, uint16_t hdr_len, const void *body
         return false;
     }
     TickType_t wait = cls == OUT_CONTROL ? pdMS_TO_TICKS(CONTROL_WAIT_MS) : 0;
-    void *item = NULL;
-    // The record is built in place in the ring: it is visible to the writer
-    // task only once it is complete.
-    if (xRingbufferSendAcquire(s_ring, &item, total, wait) != pdTRUE) {
-        count_drop(cls);
-        return false;
+    TickType_t start = xTaskGetTickCount();
+    bool waited = false;
+    // The record is built in place in the ring, and only one task at a time may be between acquire and
+    // complete. On a NOSPLIT ring the vendor code does not keep an unfinished item hidden from the reader:
+    // when a later item is completed, xRingbufferSendComplete (prvSendItemDoneNoSplit) moves the write
+    // pointer past a wrap-around dummy to the head of the buffer, and xRingbufferReceive
+    // (prvCheckItemAvail, prvGetItemDefault) then returns the item there without checking that it is
+    // written. With two producers the writer could send a record its producer is still encoding.
+    // Nothing waits for room while holding the mutex: the acquire never waits, and a producer that found
+    // the ring full releases the mutex and sleeps on s_room instead. A later producer (the CSI path) must
+    // never wait behind a control record's CONTROL_WAIT_MS; it waits only for another task's one encode.
+    for (;;) {
+        xSemaphoreTake(s_build_mutex, portMAX_DELAY);
+        void *item = NULL;
+        bool got = xRingbufferSendAcquire(s_ring, &item, total, 0) == pdTRUE;
+        if (got) {
+            proto_encode2(type, hdr, hdr_len, body, body_len, item, total);
+            note_queued(total);     // before Complete: the writer cannot subtract what is not yet added
+            xRingbufferSendComplete(s_ring, item);
+        }
+        xSemaphoreGive(s_build_mutex);
+        if (got) {
+            if (waited) {
+                xSemaphoreGive(s_room);     // pass the wake-up on: another waiter may fit too
+            }
+            return true;
+        }
+        TickType_t used = xTaskGetTickCount() - start;
+        if (used >= wait) {
+            count_drop(cls);
+            return false;
+        }
+        waited = true;
+        xSemaphoreTake(s_room, wait - used);    // result ignored: the loop tries again and checks the time
     }
-    proto_encode2(type, hdr, hdr_len, body, body_len, item, total);
-    note_queued(total);     // before Complete: the writer cannot subtract what is not yet added
-    xRingbufferSendComplete(s_ring, item);
-    return true;
 }
 
 bool out_send(uint8_t type, const void *payload, uint16_t len, out_class_t cls)
@@ -84,6 +113,7 @@ static void writer_task(void *arg)
         vRingbufferReturnItem(s_ring, rec);
         __atomic_sub_fetch(&s_in_flight, (uint32_t)len, __ATOMIC_RELAXED);
         __atomic_add_fetch(&g_counters.records_sent, 1, __ATOMIC_RELAXED);
+        xSemaphoreGive(s_room);
     }
 }
 
@@ -104,6 +134,10 @@ void out_init(void)
 {
     s_ring = xRingbufferCreate(RING_BYTES, RINGBUF_TYPE_NOSPLIT);
     ESP_ERROR_CHECK(s_ring ? ESP_OK : ESP_ERR_NO_MEM);
+    s_build_mutex = xSemaphoreCreateMutex();
+    ESP_ERROR_CHECK(s_build_mutex ? ESP_OK : ESP_ERR_NO_MEM);
+    s_room = xSemaphoreCreateBinary();
+    ESP_ERROR_CHECK(s_room ? ESP_OK : ESP_ERR_NO_MEM);
     BaseType_t ok = xTaskCreate(writer_task, "out_writer", 4096, NULL, 5, NULL);
     ESP_ERROR_CHECK(ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 }

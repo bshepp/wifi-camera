@@ -114,12 +114,24 @@ to build both link variants, and where v6.1.1 differed from the plan.
 
 As of 2026-12-21 the firmware answers the host on a real board: HELLO at boot
 and on `hello`, a STATUS record once a second, and the commands `hello`,
-`ping`, `status`, `get`, `set` and `reboot`. Settings (role, band, channel,
+`ping`, `status`, `get`, `set`, `pattern start`, `pattern stop` and `reboot`.
+The test pattern is what the soak and the ramp above measure the link with. Settings (role, band, channel,
 mode, up to four named devices) are checked, kept in flash across a reboot and
 reported in SETTINGS records; nothing acts on them yet. It does not touch the
-radio yet. Only the link
-on the chip's own USB port has run; the UART variant builds and is untested.
+radio yet.
+
+Records go over the chip's own USB port (USB Serial/JTAG). Measured capacity
+834,869 bytes/s; usable ceiling, half of that, 417,434 bytes/s; the ten-minute
+gate (556-byte records at 400 a second) passed on 2026-12-21. The tables, and
+what happens when the host stops reading, are in `firmware/LINK_CAPACITY.md`.
+The UART variant builds and is untested: its cable has never been connected,
+and at 3,000,000 baud it cannot carry more than 300,000 bytes/s.
+
 Hardware tests: `python -m pytest tests/test_csi_hil.py -q --csi-port COM3`.
+The host-stall test pauses the reader until Windows itself stops taking data from the board. Each such overflow
+doubles Windows' receive buffer for the port until the board is unplugged, so the test skips when Windows holds
+more than 4 MB for the port without pushing back. Unplug the board, plug it in again and run the test again;
+each passing run leaves the buffer twice as large.
 
 ## Tests
 

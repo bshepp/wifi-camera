@@ -1,5 +1,5 @@
-// CSI rig firmware. Task 11 state: the link, the framing, HELLO, STATUS, the
-// settings and the core commands. The board does not transmit anything over the air.
+// CSI rig firmware. Task 12 state: the link, the framing, HELLO, STATUS, the
+// settings, the core commands and the test pattern. The board does not transmit anything over the air.
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -14,6 +14,7 @@
 #include "cmd.h"
 #include "link.h"
 #include "out.h"
+#include "pattern.h"
 #include "proto.h"
 #include "settings.h"
 #include "status.h"
@@ -93,6 +94,7 @@ static int cmd_reboot(const char *args, char *msg, size_t cap)
         return ACK_BUSY;
     }
     requested = true;
+    pattern_stop();     // pattern records would keep the out ring from emptying, and a restart could cut one
     snprintf(msg, cap, "rebooting");
     return ACK_OK;
 }
@@ -100,7 +102,7 @@ static int cmd_reboot(const char *args, char *msg, size_t cap)
 // proto_crc32("123456789") is the standard check value of zlib's CRC-32.
 static bool selftest_passes(void)
 {
-    return proto_crc32((const uint8_t *)"123456789", 9) == 0xCBF43926u;
+    return proto_crc32((const uint8_t *)"123456789", 9) == 0xCBF43926u && pattern_selftest();
 }
 
 static void selftest_failed_forever(void)
@@ -119,7 +121,7 @@ void app_main(void)
     status_init();
     if (!selftest_passes()) {
         // Framing cannot be trusted, so no command is registered; the board only reports this.
-        ESP_LOGE(TAG, "self-test failed: CRC-32 is wrong");
+        ESP_LOGE(TAG, "self-test failed: CRC-32 or the test pattern is wrong");
         cmd_init();
         selftest_failed_forever();
     }
@@ -128,6 +130,7 @@ void app_main(void)
     cmd_register("ping", cmd_ping);
     cmd_register("status", cmd_status);
     cmd_register("reboot", cmd_reboot);
+    pattern_init();                     // registers pattern
     cmd_init();
     status_send_hello();
     settings_send();
