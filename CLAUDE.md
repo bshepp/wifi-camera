@@ -33,8 +33,12 @@ commands over the chip's own USB port (Task 10), keeps its settings in flash
 listens on the radio and sends CSI records only for devices on its named list
 (Task 13, steps 1 to 4). The link gate passed on 2026-12-21; capacity and what
 happens when the host stops reading are in `csi_rig/firmware/LINK_CAPACITY.md`.
-Not done yet: Task 13 step 5 (CSI from the owner's access point, which needs
-its address typed at run time), so no CSI record has been seen on the wire.
+Task 13 step 5 is done: on 2026-12-21 the board sent its first CSI records,
+from the owner's access point on 2.4 GHz (9.8 a second, one per beacon; report
+in `output/csi_rig/step1_named_csi.json` on this machine). Its 5 GHz radio is
+on a DFS channel, which the design excludes, so on 5 GHz the board has been
+shown to start but never to receive from a named device. The access point's
+addresses are kept only in the git-ignored `output/csi_rig/ap.txt`.
 The radio has only ever received; that a started, unconnected station sends
 nothing has not been checked over the air. The board's second USB port (the
 UART bridge) has never been connected, so the UART link variant is untested.

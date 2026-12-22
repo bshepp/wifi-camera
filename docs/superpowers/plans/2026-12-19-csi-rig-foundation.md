@@ -1229,19 +1229,22 @@ If channel 6 is silent where the test runs, use the busiest channel instead and 
 - [x] **Step 3: Implement**, build, flash.
 - [x] **Step 4: Run to verify pass.** 15 passed in the HIL file.
 
-- [ ] **Step 5: Try the owner's access point and report.**
+- [x] **Step 5: Try the owner's access point and report.**
   `python -m csi_rig.board cmd --port <P> "set role=receiver band=<b> channel=<c> named=<AP MAC>"`, capture 60 seconds to a raw log, decode, and write `output/csi_rig/step1_named_csi.json` holding: CSI records per second, the counts of each `csi_len` and each `bb_format`, median `rssi` and `noise_floor`, and how often each flag bit was set.
   Zero records is a valid result, since 2.4 GHz beacons are probably not OFDM. If so, repeat while the owner runs traffic through the access point, and once on 5 GHz if it has that band. Report all runs.
   Set `role=idle` afterwards.
 
 - [x] **Step 6: Commit.** `git commit -m "csi_rig firmware: CSI from named devices"`
 
-*Steps 1 to 4 were done on 2026-12-21 against the first board. Step 6 was committed that evening on the owner's word, ahead of step 5, which still needs the owner's access point; its report will follow in a commit of its own. What the work settled, beyond the text above:*
+*Steps 1 to 4 were done on 2026-12-21 against the first board. Step 6 was committed that evening on the owner's word, ahead of step 5, which was run later the same evening (below). What the work settled, beyond the text above:*
 
 - *Reception is started and stopped by a task of its own, woken by the settings change; `set` answers before the radio is up. The callback sends its record straight into the out queue.*
 - *Hardware tests: 27, not 15. Added: nothing but records reaches the port while the radio starts; `role=idle` stops the radio; `role=receiver` survives a reboot; every valid band and mode starts on the radio (2.4 GHz channel 6 and 5 GHz channel 36; `ht20`, `ht40`, `he20`); `ht40` on channel 165 is refused with one LOG record and the board stays up.*
 - *"Nothing but records reaches the port" excuses exactly one thing: a last record cut short by closing the port, recognised by its header (`tests/csi_logcheck.py`, with tests of its own that need no board). Without that the test failed about one run in ten on a STATUS record cut by the close.*
 - *Channel 6 here carried about 44 frames a second; 5 GHz channel 36 almost none, so 5 GHz is shown to start, not to receive.*
-- *Not shown yet: a CSI record on the wire (no named device exists before step 5), and that a started, unconnected station sends nothing (the firmware makes no connect, scan or send call; only listening over the air can show it).*
+- *Step 5 on 2.4 GHz, 2026-12-21 evening (report in `output/csi_rig/step1_named_csi.json`, on this machine only). The owner's access point was named from the owner's own machine records. Its radio had changed channel since that record was made; listening on each channel in turn for the named address found it. Two 60-second runs, one quiet and one with pings to a Wi-Fi machine: 586 and 587 CSI records, 9.8 a second, one per beacon (median spacing 102.4 ms), every one from the named address; `csi_len` 106 (53 subcarrier slots, two of them always zero), `bb_format` 1, rate code 11, median `rssi` -31 dBm, `noise_floor` -84 dBm, flag bit 1 (estimate valid) always set and bit 0 never; nothing dropped or damaged. The pings added no record, so that machine is on another radio. A first run on the channel in the old record gave no record at all, as it should.*
+- *Seen in that data and not explained yet: the shape of the channel differs from one beacon to the next (similarity of neighbouring records 0.81 at the median) although each shape turns up again within the minute (best match 0.97), which points at how the access point sends its beacons and not at noise; and at this signal level 0.55 % of samples sit at the int8 limit. `agc_gain` and `fft_gain` are 0 and `comp_gain` 1.0 in every record: this firmware does not fill them.*
+- *Step 5 on 5 GHz could not be run. One of the owner's machines on that network reported the access point's 5 GHz radio on channel 52, a DFS channel, and the design allows only 36 to 48 and 149 to 165 on 5 GHz. The board refused the setting (ACK 2) and stayed idle, as it should. So on 5 GHz the radio has been shown to start (the Task 13 tests) but never to receive from a named device; that waits for the second board, or for the access point to be moved to an allowed channel.*
+- *Not done: the check that a started, unconnected station sends nothing (the firmware makes no connect, scan or send call; only listening over the air can show it).*
 
 **Step 1 is complete here.** Report to the owner: the genuineness row, both link capacities and the choice, the gate report, and the named-device findings. Those four results are the inputs to the step 2 plan.
