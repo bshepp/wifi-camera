@@ -25,8 +25,9 @@ rig:
   only): `.superpowers/sdd/2026-12-19-csi-rig-foundation/progress.md`
 
 **State:** step 0 (host software, tested against a simulated board) is done.
-Step 1 (Tasks 9–13) is under way on the first board, which arrived
-2026-12-21: it passed the genuineness check (`csi_rig/BOARDS.md`), is
+Step 1 (Tasks 9–13) is done on the first board, which arrived 2026-12-21, and
+is merged to `main`; only Task 9's step 6 (the USB ids of the board's bridge
+port) waits for a second cable. The board passed the genuineness check (`csi_rig/BOARDS.md`), is
 registered as `rx_a`, and runs firmware that answers HELLO, STATUS and
 commands over the chip's own USB port (Task 10), keeps its settings in flash
 (Task 11), generates the test pattern (Task 12) and, with `role=receiver`,

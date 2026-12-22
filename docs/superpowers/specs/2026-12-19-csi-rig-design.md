@@ -2,7 +2,9 @@
 
 Design, 2026-12-19. Status: approved by the owner on 2026-12-19. Step 0 of
 section 9 (the host software, tested against a simulated board) was built on
-2026-12-19 and 20. No board has been connected yet. Amended since approval, in
+2026-12-19 and 20. Step 1 (the first board: firmware, link gate, first CSI from
+a named device) was built on 2026-12-21; the build plan's notes hold its
+results. Amended since approval, in
 dated notes: section 5 (consent to video, people in a recording), section 7.3
 (finding boards), section 7.6 (labels) and section 12 (item 9, telling
 materials apart).
